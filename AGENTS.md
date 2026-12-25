@@ -12,4 +12,5 @@ Rules for anyone changing this repository, human or AI. Read [DESIGN.md](DESIGN.
 - `spikes/` holds prototypes that answer one question each. Record the answer in DESIGN.md. Nothing in `src/` may use them.
 - New dependencies need a reason in DESIGN.md and an entry in THIRD_PARTY_NOTICES.md.
 - Format with `clang-format -i`. Warnings are errors; never disable one to make something pass.
+- Before a commit, run `zig build test`, `zig build test -Doptimize=debug` and `zig build test-asan`.
 - Report what you didn't test.

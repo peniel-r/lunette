@@ -6,8 +6,8 @@ A milestone is finished when its last line is true and its tests pass, also with
 
 - [x] GPU canvas inside a Direct2D form: it works, see [DESIGN.md](DESIGN.md#canvas)
 - [ ] The same on AMD or Intel graphics, with two monitors of different scaling, and with a real keyboard and input method
-- [ ] Lua 5.5 host: memory cap, time limit, the hostile scripts of [DESIGN.md](DESIGN.md#time-limits)
-- [ ] What a call from Lua to C costs, with all the checks of a descriptor
+- [x] Lua 5.5 host: memory cap, time limits, hostile scripts, see [DESIGN.md](DESIGN.md#time-limits)
+- [x] What a call from Lua to C costs, with all the checks of a descriptor: about 50 ns, see [DESIGN.md](DESIGN.md#calls)
 - [ ] Compile only the parts of SDL that are used: the first build takes over six minutes
 
 Done when the targets in DESIGN.md are confirmed or corrected by measurements.
@@ -16,10 +16,10 @@ Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 
 - [ ] `base`: arenas that report failure, text views, errors, log
 - [ ] Handles with owner and generation
-- [ ] Lua host, scheduler for coroutines, `async`
+- [ ] Scheduler for coroutines, `async`
 - [ ] Descriptors, which produce checks, reference and editor types
 - [ ] Capabilities from `app.toml`, checked from the first module on
-- [ ] Watchdog that ends an app which hangs
+- [ ] Count text that Lua got without a copy towards the memory cap
 - [ ] `lunette run`, `check` and `doc`
 - [ ] Modules `log`, `time` and `buffer`
 

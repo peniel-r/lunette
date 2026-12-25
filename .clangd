@@ -1,6 +1,6 @@
 # Editor support only; build.zig holds the real build flags. SDL's headers appear after the first `zig build`
 CompileFlags:
-  Add: [-ID:/repo/lunette/src, -ID:/repo/lunette/zig-out/include, -DUNICODE, -D_UNICODE, -DNOMINMAX]
+  Add: [-ID:/repo/lunette/src, -ID:/repo/lunette/zig-out/include, -ID:/repo/lunette/zig-pkg/N-V-__8AAPqeFQDipy0CdI6MKBmwYYarybBTO3IIJPrSzH_w/src, -DUNICODE, -D_UNICODE, -DNOMINMAX]
 ---
 If:
   PathMatch: .*\.[ch]

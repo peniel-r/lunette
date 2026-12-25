@@ -38,7 +38,7 @@ A layer may use only what its row names.
 | Arguments, temporary text | arena of the call | the call returns |
 | Draw commands | arena of the frame | the next frame |
 | Configuration, descriptors | arena of the app | the app ends |
-| Objects of Lua | a pool with a cap | the garbage collector, or the app ends |
+| Objects of Lua | `malloc` with a cap | the garbage collector, or the app ends |
 | Objects of Windows and SDL | handle table | they are closed |
 
 Arenas reserve address space and commit it as they grow, so pointers stay valid. They return `nullptr` when full: the arena of base.h ends the program. With AddressSanitizer every allocation gets a block of its own, as in brim, or an arena would hide overflows.
@@ -59,19 +59,40 @@ static const Function AUDIO[] = {
 
 ## Time limits
 
-A hook that counts instructions raises an error when a call takes too long. Tried with Lua 5.4.7 and a limit of 100 ms:
+Every call into Lua has two limits. `src/bind/host.c` implements them, `tests/host_test.c` attacks them.
 
-| Script | Hook that arms itself again |
-| --- | --- |
-| Endless loop around `pcall` | stops after 109 ms |
-| Coroutines inside coroutines, four deep, each in a loop around `pcall` | still ran after 12 s |
-| `__gc` with an endless loop | still ran after 12 s: Lua turns hooks off during finalizers |
-| `string.find` with a slow pattern | still ran after 12 s: C code runs no hooks |
+**Soft limit: an error.** Lua can call a hook every so many instructions, and the hook can raise an error. Kept on all the time it makes tight code more than twice as slow (Lua 5.5.1: a loop +123%, function calls +109%). So no hook is set while a call is in time. A second thread watches the clock. When a call is late, it suspends the main thread, sets the hook for the coroutine that runs, and lets the thread go on. Lua allows `lua_sethook` during an interrupt, and this is one. Between suspending and resuming nothing may allocate or take a lock.
 
-So the hook is for good error messages, and a second thread is for certainty: it notices that the main thread does not come back, writes what was running to the log, and ends the process. That is safe because an app has its process to itself.
+The error cannot be held up:
 
-After raising its error once, the hook must fire again at the next instruction, or a loop around `pcall` goes on. Code of ours that calls several handlers in turn needs a boundary in C between them, which ends the timeout and starts a new limit. Otherwise one slow handler also stops those after it. termica had both problems.
+- The hook stays set, so a `pcall` that catches the error gets the next one at once.
+- A hook belongs to one coroutine. `resume`, `wrap` and `close` are ours; they tell the watchdog which coroutine runs and set the hook in the next one.
+- Lua turns hooks off inside of a hook, and calls message handlers there. After a timeout no handler, `__tostring` or `__close` of the script runs in that state. If a later call closes a coroutine that was stopped, only the hard limit guards its `__close`.
 
+**Hard limit: the end of the process.** Some code cannot be stopped from inside: finalizers, where Lua turns hooks off, and C functions such as `string.find` with a slow pattern. The watchdog writes what was running to standard error and ends the process with code 121. That is safe because an app has its process to itself.
+
+Each handler gets a call of its own from C. Several in one call would share a limit, so that a slow one also stops those after it, as once in termica.
+
+The clock is real time without the time the PC sleeps. So a module must not wait inside of a call, not even for a dialog.
+
+**Memory.** The cap covers everything Lua allocates. When it is reached, Lua collects garbage but runs no finalizers, and its next normal collection can lie beyond the cap: then garbage with finalizers fills the memory for good. So a call that hit the cap ends with a full collection. Memory handed over with `lua_pushexternalstring` is not counted yet.
+
+## Calls
+
+`spikes/calls` measures them on the development PC, with every check of a descriptor: capability, number and types of arguments, handle with generation.
+
+| | |
+| --- | ---: |
+| Lua to C, nothing to do: bare function | 10 to 15 ns |
+| Lua to C, nothing to do: descriptor | 17 to 20 ns |
+| Two integers in, one out: bare function | 20 ns |
+| Two integers in, one out: descriptor | 30 ns |
+| Handle and number: descriptor | 42 to 58 ns |
+| C to Lua and back, with new limits | 64 to 95 ns |
+| A host: private memory, time to create | 53 KB, 0.1 ms |
+| 4 MB of text to Lua: copied, without a copy | 1.4 ms, 3 µs |
+
+So checks are not worth avoiding. Text without a copy is worth it for megabytes; at 64 KB there is no clear difference.
 ## Drawing
 
 **Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver.
@@ -107,7 +128,7 @@ To be confirmed in milestone 0, then enforced by a benchmark as in brim.
 | App with a form, no canvas: private memory | 12 MB |
 | Idle, no timers | 0.2% of one core |
 | Start until the first form is visible | 250 ms |
-| Handling a call from Lua, without the work itself | 0.2 µs |
+| Handling a call from Lua, without the work itself (measured: 0.06 µs) | 0.1 µs |
 | CPU for a frame with 1,000 shapes | 2 ms |
 
 ## Choices
