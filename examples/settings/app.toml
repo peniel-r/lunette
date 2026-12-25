@@ -1,0 +1,6 @@
+name = "settings"
+
+# It reads and writes only in the folder that belongs to it
+[capabilities]
+"fs.read" = ["data"]
+"fs.write" = ["data"]

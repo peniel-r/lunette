@@ -83,7 +83,7 @@ static void end_task(Scheduler *scheduler, Task *task, TaskState state) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, task); // The key exists, so this needs no memory
 }
 
-static void report(Scheduler *scheduler) {
+void scheduler_report(Scheduler *scheduler) {
     scheduler->failures++;
     log_write(scheduler->app->package->name, "error", text_of(host_error(scheduler->host)));
 }
@@ -123,13 +123,13 @@ static void close_task(Scheduler *scheduler, Task *task) {
     lua_pushlightuserdata(L, scheduler);
     lua_pushlightuserdata(L, task);
     if (bind_call(L, scheduler->app, "closing a task", 2, 0) != HOST_OK) {
-        report(scheduler);
+        scheduler_report(scheduler);
     }
 }
 
 static void fail_task(Scheduler *scheduler, Task *task, TaskState state) {
     if (task->waiters.first == nullptr) {
-        report(scheduler);
+        scheduler_report(scheduler);
     }
     stop_waiting(scheduler, task);
     end_task(scheduler, task, state);
@@ -159,7 +159,7 @@ static void run_task(Scheduler *scheduler, Task *task) {
     } else if (rest == HOST_YIELDED) {
         host_blame(scheduler->host, task->thread, "coroutine.yield in a task, where nothing resumes it");
         if (task->waiters.first == nullptr) {
-            report(scheduler);
+            scheduler_report(scheduler);
         }
         close_task(scheduler, task);
     } else if (task->must_close) {
@@ -306,8 +306,17 @@ void scheduler_done(Scheduler *scheduler) {
 
 // ---- Interface
 
+// Within the loop that Windows runs while the user moves a window
+static void take_turn(void *user) {
+    Scheduler *scheduler = user;
+    if (scheduler->current == nullptr && !scheduler->closing) {
+        scheduler_turn(scheduler, false);
+    }
+}
+
 void scheduler_open(Scheduler *scheduler, Host *host, App *app) {
     *scheduler = (Scheduler){ .host = host, .app = app, .turn = 1 };
+    loop_set_turn(app->loop, take_turn, scheduler);
 }
 
 void scheduler_close(Scheduler *scheduler) {
@@ -334,17 +343,22 @@ Task *scheduler_start(Scheduler *scheduler, int arguments) {
 }
 
 bool scheduler_turn(Scheduler *scheduler, bool wait) {
+    App *app = scheduler->app;
+    loop_pump(app->loop);
     for (;;) {
-        bool       nothing   = scheduler->ready.first == nullptr && scheduler->waiting.first != nullptr;
-        Operation *operation = loop_next(scheduler->app->loop, wait && nothing);
+        bool       can_wait  = scheduler->ready.first == nullptr && app->events.first == nullptr &&
+                               (scheduler->waiting.first != nullptr || loop_is_held(app->loop));
+        Operation *operation = loop_next(app->loop, wait && can_wait);
         if (operation == nullptr) {
             break;
         }
         make_ready(scheduler, operation->waiter);
     }
+    bind_start_events(scheduler);
     scheduler->turn++; // Tasks that become ready from here on have to wait for the next turn
     for (Task *task; (task = scheduler->ready.first) != nullptr && task->turn != scheduler->turn;) {
         run_task(scheduler, task);
     }
-    return scheduler->ready.first != nullptr || scheduler->waiting.first != nullptr;
+    return scheduler->ready.first != nullptr || scheduler->waiting.first != nullptr || app->events.first != nullptr ||
+           loop_is_held(app->loop);
 }

@@ -33,7 +33,7 @@ static void destroy(void *object) {
     app_free(buffer->app, buffer, sizeof(*buffer));
 }
 
-static const ObjectType BUFFER = { "Buffer", destroy };
+static const ObjectType BUFFER = { .name = "Buffer", .destroy = destroy };
 
 static CallStatus buffer_new(Call *call) {
     Text    name  = call->arguments[0].text;

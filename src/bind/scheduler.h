@@ -22,6 +22,8 @@ typedef struct {
     int      failures; // Tasks that failed while no other task waited for them. The log has their errors
     Task    *main;     // Set by whoever started it, and nullptr once it has ended
     bool     main_failed, closing;
+    bool     keeps_functions;       // Those in the arguments that are read are for a module, which calls them later
+    bool     has_stopped_collector; // While they are kept
 } Scheduler;
 
 // Must stay where it is. The host and the app must outlive it
@@ -32,10 +34,13 @@ void scheduler_close(Scheduler *scheduler);
 // The function on the stack of host_state, with this many arguments above it, becomes a task. It runs in the next turn.
 // nullptr if there is no memory for it. The task is valid until it has ended
 [[nodiscard]] Task *scheduler_start(Scheduler *scheduler, int arguments);
-// Runs every task that can go on once. With `wait`, waits until there is one. False when no task is left
+// Runs every task that can go on once. With `wait`, waits until there is one, or an event. False when no task and no
+// window is left
 bool scheduler_turn(Scheduler *scheduler, bool wait);
 
 // ---- For bind.c
+
+void scheduler_report(Scheduler *scheduler); // Counts and logs what host_error says
 
 typedef int (*Provided)(lua_State *L, Scheduler *scheduler);
 

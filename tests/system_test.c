@@ -147,16 +147,6 @@ static const Script NOTHING[] = {
     { "nor notifications", "notification.show('x')", "needs the capability 'notification.show'" },
 };
 
-// Each window station has a clipboard. Without one of our own, the test would overwrite what the user has copied
-static bool leave_desktop(void) {
-    HWINSTA station = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
-    if (station == nullptr || !SetProcessWindowStation(station)) {
-        return false;
-    }
-    HDESK desktop = CreateDesktopW(L"Default", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    return desktop != nullptr && SetThreadDesktop(desktop);
-}
-
 static void set_name(Running *running, const char *name) {
     lua_pushstring(host_state(running->host), name);
     lua_setglobal(host_state(running->host), "NAME");

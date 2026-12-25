@@ -43,7 +43,7 @@ static void destroy(void *object) {
     release(object);
 }
 
-static const ObjectType PIPE = { "Pipe", destroy };
+static const ObjectType PIPE = { .name = "Pipe", .destroy = destroy };
 
 typedef struct {
     Job          job;

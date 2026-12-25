@@ -1,0 +1,845 @@
+#include "base/wide.h"
+#include "modules/dialog.h"
+#include "modules/modules.h"
+#include "ui/ui.h"
+
+#include <math.h>
+
+constexpr double SIZE_MOST = 100'000;
+
+// What any control can have, after its own fields
+#define COMMON                                                                                                         \
+    "width?: number, height?: number, grow?: boolean, disabled?: boolean, hidden?: boolean, menu?: MenuItem[]"
+enum { WIDTH, HEIGHT, GROW, DISABLED, HIDDEN, MENU };
+
+// ---- Objects. A script that loses one does not close it: the window stays open, and the control in its window
+
+static void close_window(void *object) {
+    window_close(object);
+    window_release(object);
+}
+
+static void drop_window(void *object) {
+    window_release(object);
+}
+
+static void close_control(void *object) {
+    control_remove(object);
+    control_release(object);
+}
+
+static void drop_control(void *object) {
+    control_release(object);
+}
+
+static const ObjectType        WINDOW  = { .name = "Window", .destroy = close_window, .drop = drop_window };
+static const ObjectType        CONTROL = { .name = "Control", .destroy = close_control, .drop = drop_control };
+static const ObjectType *const TYPES[] = { &CONTROL, &WINDOW, nullptr };
+
+// ---- Reading records
+
+static bool is_true(const Value *value) {
+    return value->kind == VALUE_BOOLEAN && value->boolean;
+}
+
+static Callback callback_of(const Value *value) {
+    return value->kind == VALUE_FUNCTION ? value->callback : 0;
+}
+
+static bool set_text(Control *control, WideText *text, const Value *value) {
+    return value->kind != VALUE_TEXT || wide_text_set(control->ui->app, text, value->text);
+}
+
+static bool read_size(Call *call, const Value *value, const char *name, float *out) {
+    if (value->kind != VALUE_NUMBER) {
+        return true;
+    }
+    if (!(value->number >= 0 && value->number <= SIZE_MOST)) {
+        call_misuse(call, "%s must be from 0 to %.0f", name, SIZE_MOST);
+        return false;
+    }
+    *out = (float)value->number;
+    return true;
+}
+
+// Begins a control. nullptr: `status` of finish() is right already
+static Control *begin(Call *call, ControlKind kind, const Value *common) {
+    Ui      *ui      = ui_of(call->app);
+    Control *control = ui != nullptr ? control_create(ui, kind) : nullptr;
+    if (control == nullptr) {
+        call_misuse(call, "no memory for a control");
+        return nullptr;
+    }
+    bool ok = common == nullptr || (read_size(call, &common[WIDTH], "width", &control->width) &&
+                                    read_size(call, &common[HEIGHT], "height", &control->height));
+    if (ok && common != nullptr) {
+        control->grows       = is_true(&common[GROW]);
+        control->is_disabled = is_true(&common[DISABLED]);
+        control->is_hidden   = is_true(&common[HIDDEN]);
+        if (common[MENU].kind == VALUE_LIST) {
+            Error error   = {};
+            control->menu = menu_create(call->app, &common[MENU], &error);
+            ok            = control->menu != nullptr;
+            if (!ok) {
+                call_misuse(call, "%s", error.message);
+            }
+        }
+    }
+    if (!ok) {
+        control_release(control);
+        return nullptr;
+    }
+    return control;
+}
+
+// Gives it to the script. With `ok` false there was no memory for what is in it
+static CallStatus finish(Call *call, Control *control, bool ok) {
+    if (!ok) {
+        control_release(control);
+        return call_misuse(call, "no memory for a control");
+    }
+    return call_return_object(call, &CONTROL, control);
+}
+
+// A mistake that was found after begin()
+static CallStatus refuse(Control *control, CallStatus status) {
+    control_release(control);
+    return status;
+}
+
+// ---- Groups
+
+static bool add_all(Call *call, Control *group, const Value *children) {
+    for (size_t i = 0; i < children->list.count; i++) {
+        Control *child = children->list.items[i].object;
+        if (!control_can_add(group, child)) {
+            call_misuse(call, "control %zu is in a group or a window already", i + 1);
+            return false;
+        }
+        control_add(group, child);
+    }
+    return true;
+}
+
+static CallStatus create_group(Call *call, ControlKind kind) {
+    enum { GAP, PADDING, SCROLL, OWN };
+    static const Value NOTHING[OWN + MENU + 1] = {};
+    const Value       *fields = call->arguments[1].kind == VALUE_RECORD ? call->arguments[1].list.items : NOTHING;
+    Control           *group  = begin(call, kind, fields + OWN);
+    if (group == nullptr) {
+        return CALL_MISUSE;
+    }
+    group->gap     = 12;
+    group->scrolls = kind == CONTROL_COLUMN && is_true(&fields[SCROLL]);
+    if (kind == CONTROL_ROW && is_true(&fields[SCROLL])) {
+        return refuse(group, call_misuse(call, "only a column can scroll"));
+    }
+    if (!read_size(call, &fields[GAP], "gap", &group->gap) ||
+        !read_size(call, &fields[PADDING], "padding", &group->padding) || !add_all(call, group, &call->arguments[0])) {
+        return refuse(group, CALL_MISUSE);
+    }
+    return finish(call, group, true);
+}
+
+static CallStatus ui_column(Call *call) {
+    return create_group(call, CONTROL_COLUMN);
+}
+
+static CallStatus ui_row(Call *call) {
+    return create_group(call, CONTROL_ROW);
+}
+
+static CallStatus ui_space(Call *call) {
+    Control *space = begin(call, CONTROL_SPACE, nullptr);
+    if (space == nullptr) {
+        return CALL_MISUSE;
+    }
+    if (!read_size(call, &call->arguments[0], "size", &space->width)) {
+        return refuse(space, CALL_MISUSE);
+    }
+    return finish(call, space, true);
+}
+
+static CallStatus ui_tabs(Call *call) {
+    enum { PAGES, SELECTED, ON_CHANGE, OWN };
+    const Value *fields = call->arguments[0].list.items, *pages = &fields[PAGES];
+    Control     *tabs = begin(call, CONTROL_TABS, fields + OWN);
+    if (tabs == nullptr) {
+        return CALL_MISUSE;
+    }
+    size_t count  = pages->list.count;
+    Value *titles = arena_push(&call->app->call, count * sizeof(Value) + 1, alignof(Value));
+    bool   ok     = titles != nullptr;
+    for (size_t i = 0; i < count && ok; i++) {
+        const Value *page  = pages->list.items[i].list.items;
+        Control     *group = control_create(tabs->ui, CONTROL_COLUMN);
+        titles[i]          = page[0];
+        ok                 = group != nullptr;
+        if (ok) {
+            group->gap = 12;
+            control_add(tabs, group);
+            control_release(group);
+            if (!add_all(call, group, &page[1])) {
+                return refuse(tabs, CALL_MISUSE);
+            }
+        }
+    }
+    ok              = ok && strings_set(call->app, &tabs->items, titles, count);
+    tabs->on_change = callback_of(&fields[ON_CHANGE]);
+    tabs->selected  = count > 0;
+    if (fields[SELECTED].kind == VALUE_INTEGER) {
+        if (fields[SELECTED].integer < 1 || (uint64_t)fields[SELECTED].integer > count) {
+            return refuse(tabs, call_misuse(call, "there is no page %lld", (long long)fields[SELECTED].integer));
+        }
+        tabs->selected = (size_t)fields[SELECTED].integer;
+    }
+    return finish(call, tabs, ok);
+}
+
+// ---- Simple controls
+
+static CallStatus ui_label(Call *call) {
+    enum { TEXT, STYLE, OWN };
+    static const char *const STYLES[] = {
+        [LABEL_PLAIN] = "plain", [LABEL_DIM] = "dim", [LABEL_STRONG] = "strong", [LABEL_TITLE] = "title"
+    };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *label  = begin(call, CONTROL_LABEL, fields + OWN);
+    if (label == nullptr) {
+        return CALL_MISUSE;
+    }
+    if (fields[STYLE].kind == VALUE_TEXT) {
+        int style = 0;
+        while (style < 4 && !text_equals(fields[STYLE].text, STYLES[style])) {
+            style++;
+        }
+        if (style == 4) {
+            return refuse(label, call_misuse(call, "style must be 'plain', 'dim', 'strong' or 'title'"));
+        }
+        label->label_style = (LabelStyle)style;
+    }
+    return finish(call, label, set_text(label, &label->text, &fields[TEXT]));
+}
+
+static CallStatus ui_button(Call *call) {
+    enum { TEXT, ON_CLICK, DEFAULT, CANCEL, OWN };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *button = begin(call, CONTROL_BUTTON, fields + OWN);
+    if (button == nullptr) {
+        return CALL_MISUSE;
+    }
+    button->on_use     = callback_of(&fields[ON_CLICK]);
+    button->is_default = is_true(&fields[DEFAULT]);
+    button->is_cancel  = is_true(&fields[CANCEL]);
+    return finish(call, button, set_text(button, &button->text, &fields[TEXT]));
+}
+
+static CallStatus create_mark(Call *call, ControlKind kind) {
+    enum { TEXT, ON, ON_CHANGE, OWN };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *mark   = begin(call, kind, fields + OWN);
+    if (mark == nullptr) {
+        return CALL_MISUSE;
+    }
+    mark->is_on     = is_true(&fields[ON]);
+    mark->on_change = callback_of(&fields[ON_CHANGE]);
+    return finish(call, mark, set_text(mark, &mark->text, &fields[TEXT]));
+}
+
+static CallStatus ui_switch(Call *call) {
+    return create_mark(call, CONTROL_SWITCH);
+}
+
+static CallStatus ui_check(Call *call) {
+    return create_mark(call, CONTROL_CHECK);
+}
+
+// `values` are value, min, max, step
+static bool read_range(Call *call, Control *control, const Value *values) {
+    double numbers[] = { 0, 0, 1, 0 };
+    for (int i = 0; i < 4; i++) {
+        numbers[i] = values[i].kind == VALUE_NUMBER ? values[i].number : numbers[i];
+        if (!isfinite(numbers[i])) {
+            call_misuse(call, "value, min, max and step must be finite");
+            return false;
+        }
+    }
+    if (numbers[1] >= numbers[2] || numbers[3] < 0) {
+        call_misuse(call, "min must be less than max, and step not negative");
+        return false;
+    }
+    control->least = numbers[1];
+    control->most  = numbers[2];
+    control->step  = numbers[3];
+    control->value = control_fit_value(control, values[0].kind == VALUE_NUMBER ? numbers[0] : numbers[1]);
+    return true;
+}
+
+static CallStatus ui_slider(Call *call) {
+    enum { LABEL, VALUE, MIN, MAX, STEP, ON_CHANGE, OWN };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *slider = begin(call, CONTROL_SLIDER, fields + OWN);
+    if (slider == nullptr) {
+        return CALL_MISUSE;
+    }
+    slider->on_change = callback_of(&fields[ON_CHANGE]);
+    if (!read_range(call, slider, &fields[VALUE])) {
+        return refuse(slider, CALL_MISUSE);
+    }
+    return finish(call, slider, set_text(slider, &slider->text, &fields[LABEL]));
+}
+
+static CallStatus ui_progress(Call *call) {
+    enum { LABEL, VALUE, OWN };
+    const Value *fields   = call->arguments[0].list.items;
+    Control     *progress = begin(call, CONTROL_PROGRESS, fields + OWN);
+    if (progress == nullptr) {
+        return CALL_MISUSE;
+    }
+    const Value range[4] = { fields[VALUE] };
+    if (!read_range(call, progress, range)) {
+        return refuse(progress, CALL_MISUSE);
+    }
+    return finish(call, progress, set_text(progress, &progress->text, &fields[LABEL]));
+}
+
+// ---- Texts
+
+static bool write_edit(Control *control, Text text) {
+    WideText wide = {};
+    bool     ok   = wide_text_set(control->ui->app, &wide, text) && edit_set(&control->edit, wide.data, wide.length);
+    wide_text_free(control->ui->app, &wide);
+    return ok;
+}
+
+static CallStatus ui_input(Call *call) {
+    enum { LABEL, TEXT, HINT, PASSWORD, ON_CHANGE, ON_SUBMIT, OWN };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *input  = begin(call, CONTROL_INPUT, fields + OWN);
+    if (input == nullptr) {
+        return CALL_MISUSE;
+    }
+    input->is_password = is_true(&fields[PASSWORD]);
+    input->on_change   = callback_of(&fields[ON_CHANGE]);
+    input->on_use      = callback_of(&fields[ON_SUBMIT]);
+    return finish(call, input,
+                  set_text(input, &input->text, &fields[LABEL]) && set_text(input, &input->hint, &fields[HINT]) &&
+                      (fields[TEXT].kind != VALUE_TEXT || write_edit(input, fields[TEXT].text)));
+}
+
+static CallStatus ui_editor(Call *call) {
+    enum { LABEL, TEXT, HINT, ON_CHANGE, OWN };
+    const Value *fields = call->arguments[0].list.items;
+    Control     *editor = begin(call, CONTROL_EDITOR, fields + OWN);
+    if (editor == nullptr) {
+        return CALL_MISUSE;
+    }
+    editor->on_change = callback_of(&fields[ON_CHANGE]);
+    bool ok = set_text(editor, &editor->text, &fields[LABEL]) && set_text(editor, &editor->hint, &fields[HINT]) &&
+              (fields[TEXT].kind != VALUE_TEXT || write_edit(editor, fields[TEXT].text));
+    edit_point(&editor->edit, 0, false); // A long text is read from its start
+    return finish(call, editor, ok);
+}
+
+// ---- Lists
+
+static size_t count_of(const Control *control) {
+    return control->kind == CONTROL_TABS ? control->items.count : control_rows(control);
+}
+
+static bool read_selected(Call *call, Control *control, const Value *value) {
+    int64_t selected = value->kind == VALUE_INTEGER ? value->integer : 0;
+    if (selected < 0 || (uint64_t)selected > count_of(control)) {
+        call_misuse(call, "there is no item %lld", (long long)selected);
+        return false;
+    }
+    control->selected = (size_t)selected;
+    return true;
+}
+
+static CallStatus create_list(Call *call, ControlKind kind) {
+    enum { LABEL, ITEMS, SELECTED, ON_CHANGE, LAST, OWN }; // LAST: on_open, or the hint of a choice
+    const Value *fields = call->arguments[0].list.items;
+    Control     *list   = begin(call, kind, fields + OWN);
+    if (list == nullptr) {
+        return CALL_MISUSE;
+    }
+    list->on_change = callback_of(&fields[ON_CHANGE]);
+    list->on_use    = callback_of(&fields[LAST]);
+    if (!set_text(list, &list->text, &fields[LABEL]) || !set_text(list, &list->hint, &fields[LAST]) ||
+        !strings_set(call->app, &list->items, fields[ITEMS].list.items, fields[ITEMS].list.count)) {
+        return finish(call, list, false);
+    }
+    if (!read_selected(call, list, &fields[SELECTED])) {
+        return refuse(list, CALL_MISUSE);
+    }
+    return finish(call, list, true);
+}
+
+static CallStatus ui_choice(Call *call) {
+    return create_list(call, CONTROL_CHOICE);
+}
+
+static CallStatus ui_list(Call *call) {
+    return create_list(call, CONTROL_LIST);
+}
+
+static CallStatus ui_table(Call *call) {
+    enum { LABEL, COLUMNS, ROWS, SELECTED, ON_CHANGE, ON_OPEN, OWN };
+    const Value *fields = call->arguments[0].list.items, *columns = &fields[COLUMNS];
+    Control     *table = begin(call, CONTROL_TABLE, fields + OWN);
+    if (table == nullptr) {
+        return CALL_MISUSE;
+    }
+    size_t count     = columns->list.count;
+    Value *titles    = arena_push(&call->app->call, count * sizeof(Value) + 1, alignof(Value));
+    table->on_change = callback_of(&fields[ON_CHANGE]);
+    table->on_use    = callback_of(&fields[ON_OPEN]);
+    if (count == 0) {
+        return refuse(table, call_misuse(call, "a table needs a column"));
+    }
+    for (size_t i = 0; titles != nullptr && i < count; i++) {
+        titles[i] = columns->list.items[i].list.items[0];
+    }
+    if (titles == nullptr || !strings_set(call->app, &table->titles, titles, count)) {
+        return finish(call, table, false);
+    }
+    table->columns = app_allocate(call->app, count * sizeof(Column));
+    if (table->columns == nullptr) {
+        return finish(call, table, false);
+    }
+    for (size_t i = 0; i < count; i++) {
+        const Value *column        = columns->list.items[i].list.items;
+        table->columns[i].is_right = is_true(&column[2]);
+        if (!read_size(call, &column[1], "width", &table->columns[i].width)) {
+            return refuse(table, CALL_MISUSE);
+        }
+    }
+    if (!set_text(table, &table->text, &fields[LABEL]) ||
+        !strings_set_rows(call->app, &table->items, fields[ROWS].list.items, fields[ROWS].list.count, count)) {
+        return finish(call, table, false);
+    }
+    if (!read_selected(call, table, &fields[SELECTED])) {
+        return refuse(table, CALL_MISUSE);
+    }
+    return finish(call, table, true);
+}
+
+// ---- What scripts do with a control
+
+static const char *const KIND_NAMES[] = {
+    [CONTROL_COLUMN] = "column",     [CONTROL_ROW] = "row",       [CONTROL_SPACE] = "space",
+    [CONTROL_LABEL] = "label",       [CONTROL_BUTTON] = "button", [CONTROL_SWITCH] = "switch",
+    [CONTROL_CHECK] = "check",       [CONTROL_CHOICE] = "choice", [CONTROL_SLIDER] = "slider",
+    [CONTROL_PROGRESS] = "progress", [CONTROL_INPUT] = "input",   [CONTROL_EDITOR] = "editor",
+    [CONTROL_LIST] = "list",         [CONTROL_TABLE] = "table",   [CONTROL_TABS] = "tabs",
+    [CONTROL_MENU] = "menu",
+};
+
+static Control *self(const Call *call) {
+    return call->arguments[0].object;
+}
+
+static CallStatus lacks(Call *call, const char *what) {
+    return call_misuse(call, "a %s has no %s", KIND_NAMES[self(call)->kind], what);
+}
+
+static bool is_edit(const Control *control) {
+    return control->kind == CONTROL_INPUT || control->kind == CONTROL_EDITOR;
+}
+
+static bool is_mark(const Control *control) {
+    return control->kind == CONTROL_SWITCH || control->kind == CONTROL_CHECK;
+}
+
+static bool has_items(const Control *control) {
+    return control->kind == CONTROL_CHOICE || (control->kind >= CONTROL_LIST && control->kind <= CONTROL_TABS);
+}
+
+static CallStatus control_text(Call *call) {
+    const Control *control = self(call);
+    WideText       text    = is_edit(control) ? (WideText){ control->edit.text, control->edit.length } : control->text;
+    Text           copy    = wide_to_text(&call->app->call, text.data, text.length);
+    call->result           = value_text(copy);
+    return copy.data != nullptr ? CALL_OK : call_misuse(call, "no memory for the text");
+}
+
+static CallStatus control_set_text(Call *call) {
+    Control *control = self(call);
+    Text     text    = call->arguments[1].text;
+    if (control->kind <= CONTROL_SPACE || control->kind == CONTROL_TABS) {
+        return lacks(call, "text");
+    }
+    if (!is_edit(control)) {
+        if (!wide_text_set(call->app, &control->text, text)) {
+            return call_misuse(call, "no memory for the text");
+        }
+        control_changed(control, true);
+        return CALL_OK;
+    }
+    if (!write_edit(control, text)) {
+        return call_misuse(call, "no memory for the text");
+    }
+    control->offset = 0;
+    if (control->kind == CONTROL_EDITOR) {
+        edit_point(&control->edit, 0, false);
+    }
+    control_edited(control, true);
+    return CALL_OK;
+}
+
+static CallStatus control_value(Call *call) {
+    const Control *control = self(call);
+    if (control->kind != CONTROL_SLIDER && control->kind != CONTROL_PROGRESS) {
+        return lacks(call, "value");
+    }
+    call->result = value_number(control->value);
+    return CALL_OK;
+}
+
+static CallStatus control_set_number(Call *call) {
+    Control *control = self(call);
+    if (control->kind != CONTROL_SLIDER && control->kind != CONTROL_PROGRESS) {
+        return lacks(call, "value");
+    }
+    if (isnan(call->arguments[1].number)) {
+        return call_misuse(call, "value must be a number");
+    }
+    control->value = control_fit_value(control, call->arguments[1].number);
+    control_changed(control, false);
+    return CALL_OK;
+}
+
+static CallStatus control_is_on(Call *call) {
+    if (!is_mark(self(call))) {
+        return lacks(call, "state");
+    }
+    call->result = value_boolean(self(call)->is_on);
+    return CALL_OK;
+}
+
+static CallStatus control_set_on(Call *call) {
+    if (!is_mark(self(call))) {
+        return lacks(call, "state");
+    }
+    self(call)->is_on = call->arguments[1].boolean;
+    control_changed(self(call), false);
+    return CALL_OK;
+}
+
+static CallStatus control_selected(Call *call) {
+    const Control *control = self(call);
+    if (!has_items(control)) {
+        return lacks(call, "items");
+    }
+    if (control->selected > 0) {
+        call->result = value_integer((int64_t)control->selected);
+    }
+    return CALL_OK;
+}
+
+static CallStatus control_set_selected(Call *call) {
+    Control *control = self(call);
+    if (!has_items(control)) {
+        return lacks(call, "items");
+    }
+    if (control->kind == CONTROL_TABS && call->arguments[1].kind == VALUE_NONE) {
+        return call_misuse(call, "one page is always shown");
+    }
+    if (call->arguments[1].kind == VALUE_INTEGER && call->arguments[1].integer < 1) {
+        return call_misuse(call, "there is no item %lld", (long long)call->arguments[1].integer);
+    }
+    if (!read_selected(call, control, &call->arguments[1])) {
+        return CALL_MISUSE;
+    }
+    control_changed(control, control->kind == CONTROL_TABS);
+    if (control->kind == CONTROL_LIST || control->kind == CONTROL_TABLE) {
+        Window *window = control_window(control);
+        if (window != nullptr) {
+            window_update(window);
+        }
+        control_reveal_row(control, control->selected);
+    }
+    return CALL_OK;
+}
+
+// What was selected stays so as long as it is there
+static void items_changed(Control *control) {
+    size_t count      = count_of(control);
+    control->selected = control->selected <= count ? control->selected : 0;
+    control_scroll_to(control, control->offset);
+    control_changed(control, false);
+}
+
+static CallStatus control_set_items(Call *call) {
+    Control     *control = self(call);
+    const Value *items   = &call->arguments[1];
+    if (control->kind != CONTROL_CHOICE && control->kind != CONTROL_LIST) {
+        return lacks(call, "items that can be replaced");
+    }
+    if (!strings_set(call->app, &control->items, items->list.items, items->list.count)) {
+        return call_misuse(call, "no memory for the items");
+    }
+    items_changed(control);
+    return CALL_OK;
+}
+
+static CallStatus control_set_rows(Call *call) {
+    Control     *control = self(call);
+    const Value *rows    = &call->arguments[1];
+    if (control->kind != CONTROL_TABLE) {
+        return lacks(call, "rows");
+    }
+    if (!strings_set_rows(call->app, &control->items, rows->list.items, rows->list.count, control->titles.count)) {
+        return call_misuse(call, "no memory for the rows");
+    }
+    items_changed(control);
+    return CALL_OK;
+}
+
+static CallStatus control_set_disabled(Call *call) {
+    self(call)->is_disabled = call->arguments[1].boolean;
+    control_changed(self(call), false);
+    return CALL_OK;
+}
+
+static CallStatus control_set_hidden(Call *call) {
+    self(call)->is_hidden = call->arguments[1].boolean;
+    control_changed(self(call), true);
+    return CALL_OK;
+}
+
+static CallStatus control_focus(Call *call) {
+    Control *control = self(call);
+    Window  *window  = control_window(control);
+    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS) {
+        return call_misuse(call, "a %s cannot be used with the keyboard", KIND_NAMES[control->kind]);
+    }
+    if (window != nullptr) {
+        window_set_focus(window, control, window->shows_focus);
+    }
+    return CALL_OK;
+}
+
+static CallStatus add_to(Call *call, Control *group, Control *control) {
+    if (!control_can_add(group, control)) {
+        return call_misuse(call, "the control is in a group or a window already");
+    }
+    control_add(group, control);
+    return CALL_OK;
+}
+
+static CallStatus control_add_child(Call *call) {
+    Control *group = self(call);
+    if (group->kind != CONTROL_COLUMN && group->kind != CONTROL_ROW) {
+        return call_misuse(call, "only a column and a row can have others in them");
+    }
+    return add_to(call, group, call->arguments[1].object);
+}
+
+// ---- Windows
+
+static CallStatus ui_window(Call *call) {
+    enum { TITLE, WIDTH_OF, HEIGHT_OF, RESIZABLE, ON_CLOSE, MENUS };
+    const Value  *fields  = call->arguments[0].list.items;
+    WindowOptions options = { .title        = fields[TITLE].text,
+                              .is_resizable = fields[RESIZABLE].kind != VALUE_BOOLEAN || fields[RESIZABLE].boolean,
+                              .on_close     = callback_of(&fields[ON_CLOSE]) };
+    if (!read_size(call, &fields[WIDTH_OF], "width", &options.width) ||
+        !read_size(call, &fields[HEIGHT_OF], "height", &options.height)) {
+        return CALL_MISUSE;
+    }
+    Control *content = begin(call, CONTROL_COLUMN, nullptr);
+    if (content == nullptr) {
+        return CALL_MISUSE;
+    }
+    content->gap     = 12;
+    content->padding = 16;
+    content->grows = content->scrolls = true;
+    if (call->arguments[1].kind == VALUE_LIST && !add_all(call, content, &call->arguments[1])) {
+        return refuse(content, CALL_MISUSE);
+    }
+    if (fields[MENUS].kind == VALUE_LIST && fields[MENUS].list.count > 0) {
+        Error error       = {};
+        options.bar_menus = menu_create(call->app, &fields[MENUS], &error);
+        if (options.bar_menus == nullptr) {
+            return refuse(content, call_misuse(call, "%s", error.message));
+        }
+        for (size_t i = 0; i < options.bar_menus->count; i++) {
+            if (options.bar_menus->items[i].inside == nullptr) {
+                menu_free(call->app, options.bar_menus);
+                return refuse(content, call_misuse(call, "menu %zu of the window needs items", i + 1));
+            }
+        }
+    }
+    Window *window = window_create(content->ui, &options, content, &call->error);
+    if (window == nullptr) {
+        control_release(content);
+        return CALL_FAILED;
+    }
+    CallStatus status = call_return_object(call, &WINDOW, window);
+    return status;
+}
+
+static CallStatus window_add(Call *call) {
+    return add_to(call, ((Window *)call->arguments[0].object)->content, call->arguments[1].object);
+}
+
+static CallStatus window_title(Call *call) {
+    window_set_title(call->arguments[0].object, call->arguments[1].text);
+    return CALL_OK;
+}
+
+static CallStatus window_is_open(Call *call) {
+    call->result = value_boolean(((Window *)call->arguments[0].object)->handle != nullptr);
+    return CALL_OK;
+}
+
+// ---- Dialogs
+
+static HWND owner_of(const Call *call) {
+    return call->arguments[1].kind == VALUE_OBJECT ? ((Window *)call->arguments[1].object)->handle : nullptr;
+}
+
+static CallStatus ui_ask(Call *call) {
+    return dialog_ask(call, owner_of(call));
+}
+
+static CallStatus ui_open_files(Call *call) {
+    return dialog_open(call, owner_of(call));
+}
+
+static CallStatus ui_save_file(Call *call) {
+    return dialog_save(call, owner_of(call));
+}
+
+static CallStatus ui_choose_folder(Call *call) {
+    return dialog_folder(call, owner_of(call));
+}
+
+// ---- Descriptions
+
+static const RecordType RECORDS[] = {
+    { "WindowOptions",
+      "title: string, width?: number, height?: number, resizable?: boolean, on_close?: function, menus?: MenuItem[]",
+      "Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. "
+      "With "
+      "`on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` "
+      "are at the top, each with `items`." },
+    { "MenuItem",
+      "text?: string, key?: string, on_click?: function, disabled?: boolean, checked?: boolean, items?: MenuItem[]",
+      "Without a text it is a line. `key` is like \"Ctrl+S\", \"Ctrl+Shift+Z\" or \"F5\", and works everywhere in the "
+      "window. `items` open next to it." },
+    { "GroupOptions", "gap?: number, padding?: number, scroll?: boolean, " COMMON,
+      "`gap` is between the controls, 12 if not given, `padding` around all of them." },
+    { "LabelOptions", "text: string, style?: string, " COMMON,
+      "`style` is \"plain\", \"dim\", \"strong\" or \"title\"." },
+    { "ButtonOptions", "text: string, on_click?: function, default?: boolean, cancel?: boolean, " COMMON,
+      "Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`." },
+    { "SwitchOptions", "text: string, on?: boolean, on_change?: function, " COMMON,
+      "`on_change` gets whether it is on." },
+    { "SliderOptions",
+      "label?: string, value?: number, min?: number, max?: number, step?: number, on_change?: function, " COMMON,
+      "From 0 to 1 if not given. `on_change` gets the value." },
+    { "ProgressOptions", "label?: string, value?: number, " COMMON, "`value` is from 0 to 1." },
+    { "InputOptions",
+      "label?: string, text?: string, hint?: string, password?: boolean, on_change?: function, on_submit?: "
+      "function, " COMMON,
+      "`hint` is shown as long as it is empty. Both functions get the text; `on_submit` is for Enter." },
+    { "EditorOptions", "label?: string, text?: string, hint?: string, on_change?: function, " COMMON,
+      "For several lines, at most 100,000 characters. `on_change` gets the text." },
+    { "ChoiceOptions",
+      "label?: string, items: string[], selected?: integer, on_change?: function, hint?: string, " COMMON,
+      "`on_change` gets the number of the item, from 1. `hint` is shown as long as none is selected." },
+    { "ListOptions",
+      "label?: string, items: string[], selected?: integer, on_change?: function, on_open?: function, " COMMON,
+      "Both functions get the number of the item, from 1. `on_open` is for a double click and Enter." },
+    { "Column", "title: string, width?: number, right?: boolean",
+      "Columns without a width share what is left. With `right`, the texts end at the right, as numbers should." },
+    { "TableOptions",
+      "label?: string, columns: Column[], rows: string[][], selected?: integer, on_change?: function, on_open?: "
+      "function, " COMMON,
+      "Each row is a list of texts. Both functions get the number of the row, from 1. `on_open` is for a double click "
+      "and Enter." },
+    { "Page", "title: string, controls: Control[]", "One of the tabs." },
+    { "TabsOptions", "pages: Page[], selected?: integer, on_change?: function, " COMMON,
+      "`on_change` gets the number of the page, from 1." },
+    { "Question", DIALOG_QUESTION,
+      "`icon` is \"none\", \"info\", \"warning\" or \"error\". Without `buttons` there is OK." },
+    { "FileType", DIALOG_FILE_TYPE, "Such as `{ name = \"Pictures\", patterns = { \"*.png\", \"*.jpg\" } }`." },
+    { "FileOptions", DIALOG_FILE, "`folder` is where it starts, `name` the name of the file at the start." },
+    {},
+};
+
+static const Function FUNCTIONS[] = {
+    { "window", ui_window, "options: WindowOptions, controls?: Control[]", "Window | error", nullptr,
+      "Opens a window with controls below each other. The app runs as long as a window is open, also after `main.lua` "
+      "has ended." },
+    { "Window:add", window_add, "control: Control", "", nullptr, "Adds a control below the others." },
+    { "Window:set_title", window_title, "title: string", "", nullptr, "Changes the title." },
+    { "Window:is_open", window_is_open, "", "boolean", nullptr, "Whether the user has not closed it yet." },
+
+    { "column", ui_column, "controls: Control[], options?: GroupOptions", "Control", nullptr,
+      "Puts controls below each other. Those with `grow` share the height that is left." },
+    { "row", ui_row, "controls: Control[], options?: GroupOptions", "Control", nullptr,
+      "Puts controls next to each other. Those with `grow` share the width that is left." },
+    { "tabs", ui_tabs, "options: TabsOptions", "Control", nullptr, "Pages, of which one is shown." },
+    { "space", ui_space, "size?: number", "Control", nullptr,
+      "Takes the space that is left, or with a size exactly that much." },
+    { "label", ui_label, "options: LabelOptions", "Control", nullptr, "Text, in as many lines as it needs." },
+    { "button", ui_button, "options: ButtonOptions", "Control", nullptr, "A button." },
+    { "switch", ui_switch, "options: SwitchOptions", "Control", nullptr, "For what is on or off, at once." },
+    { "check", ui_check, "options: SwitchOptions", "Control", nullptr, "A check box, for one of several choices." },
+    { "slider", ui_slider, "options: SliderOptions", "Control", nullptr, "A number between two others." },
+    { "progress", ui_progress, "options: ProgressOptions", "Control", nullptr, "How much of something is done." },
+    { "input", ui_input, "options: InputOptions", "Control", nullptr, "One line of text from the user." },
+    { "editor", ui_editor, "options: EditorOptions", "Control", nullptr, "Many lines of text from the user." },
+    { "choice", ui_choice, "options: ChoiceOptions", "Control", nullptr,
+      "One of several items, which open as a menu." },
+    { "list", ui_list, "options: ListOptions", "Control", nullptr,
+      "Items below each other, of which one can be selected." },
+    { "table", ui_table, "options: TableOptions", "Control", nullptr,
+      "Rows with columns, of which one can be selected." },
+
+    { "Control:text", control_text, "", "string", nullptr,
+      "Gives what the user has written, or the text or label of any other control." },
+    { "Control:set_text", control_set_text, "text: string", "", nullptr,
+      "Replaces the text. Like the other functions that change a control, it does not call `on_change`." },
+    { "Control:value", control_value, "", "number", nullptr, "Gives the value of a slider or progress." },
+    { "Control:set_value", control_set_number, "value: number", "", nullptr,
+      "Moves a slider or progress. The value is limited to what is possible." },
+    { "Control:is_on", control_is_on, "", "boolean", nullptr, "Whether a switch or check is on." },
+    { "Control:set_on", control_set_on, "on: boolean", "", nullptr, "Turns a switch or check on or off." },
+    { "Control:selected", control_selected, "", "integer?", nullptr,
+      "Gives the number of the item, row or page that is selected, from 1." },
+    { "Control:select", control_set_selected, "index?: integer", "", nullptr,
+      "Selects an item, row or page. Without a number, none." },
+    { "Control:set_items", control_set_items, "items: string[]", "", nullptr,
+      "Replaces the items of a choice or list." },
+    { "Control:set_rows", control_set_rows, "rows: string[][]", "", nullptr, "Replaces the rows of a table." },
+    { "Control:set_disabled", control_set_disabled, "disabled: boolean", "", nullptr,
+      "Whether the user can use it. For a group, this is about all in it." },
+    { "Control:set_hidden", control_set_hidden, "hidden: boolean", "", nullptr,
+      "Whether it takes up space and is shown." },
+    { "Control:focus", control_focus, "", "", nullptr, "Lets the keyboard go to it." },
+    { "Control:add", control_add_child, "control: Control", "", nullptr,
+      "Adds a control at the end of a column or row." },
+
+    { "ask", ui_ask, "question: Question, window?: Window", "later integer? | error", nullptr,
+      "Shows a dialog and gives the number of the button, or `nil` if it was closed. It blocks the window." },
+    { "open_files", ui_open_files, "options?: FileOptions, window?: Window", "later string[] | error", nullptr,
+      "Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`." },
+    { "save_file", ui_save_file, "options?: FileOptions, window?: Window", "later string? | error", nullptr,
+      "Lets the user choose where to save. Writes nothing; `fs.write` is needed for that." },
+    { "choose_folder", ui_choose_folder, "options?: FileOptions, window?: Window", "later string? | error", nullptr,
+      "Lets the user choose a folder." },
+};
+
+const Module UI_MODULE = {
+    .name  = "ui",
+    .help  = "Windows with controls. The functions in the options, such as `on_click`, run as tasks, so they can wait.",
+    .types = TYPES,
+    .records        = RECORDS,
+    .functions      = FUNCTIONS,
+    .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
+};

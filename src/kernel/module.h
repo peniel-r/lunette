@@ -20,8 +20,8 @@ typedef enum {
     VALUE_LIST,
     VALUE_MAP, // A table with texts as keys: key, value, key, value
     VALUE_OBJECT,
-    VALUE_FUNCTION, // These two only for functions that `bind` provides
-    VALUE_ANY,
+    VALUE_FUNCTION, // Only an argument
+    VALUE_ANY,      // Only for functions that `bind` provides
 } ValueKind;
 
 typedef struct Value {
@@ -38,9 +38,10 @@ typedef struct Value {
         struct {
             struct Value *items;
             size_t        count;
-        } list;        // Also of records and maps
-        void  *object; // Never nullptr in an argument
-        Handle handle; // In a result
+        } list;          // Also of records and maps
+        void    *object; // Never nullptr in an argument
+        Handle   handle; // In a result
+        Callback callback;
     };
 } Value;
 
@@ -83,7 +84,8 @@ typedef struct {
     const char *name;              // "open", or "Sound:play" for a method
     CallStatus (*run)(Call *call); // nullptr: `bind` provides it
     // "path: string, speed?: number". Types: boolean, integer, number, string, function, any, and the module's own.
-    // "string[]" is a list, and "string{}" a table with texts as keys. "...: any" at the end takes any others
+    // "string[]" is a list, "string[][]" a list of lists, and "string{}" a table with texts as keys. "...: any" at the
+    // end takes any others
     const char *parameters;
     // "", "Sound", "string?" when it can be nil. With "| error" it can fail; only "error" gives true. With "later" in
     // front it waits, and needs a task
@@ -137,6 +139,7 @@ typedef struct {
     Text              name;
     ValueKind         kind;
     ValueKind         item;   // Of a list or map
+    int               lists;  // How many lists there are around the items of a list: 1 for "string[][]"
     const ObjectType *type;   // For VALUE_OBJECT, also as an item
     const Record     *record; // For VALUE_RECORD, also as an item
     bool              optional;

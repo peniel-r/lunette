@@ -348,3 +348,400 @@ Seconds since some moment in the past. Never goes back, so it is right for measu
 ### `time.unix()` → `number`
 
 Seconds since 1970, by the clock of the PC, which can be changed.
+
+## ui
+
+Windows with controls. The functions in the options, such as `on_click`, run as tasks, so they can wait.
+
+### `ui.window(options: WindowOptions, controls?: Control[])` → `Window`, or `nil` and an error
+
+Opens a window with controls below each other. The app runs as long as a window is open, also after `main.lua` has ended.
+
+### `Window:add(control: Control)`
+
+Adds a control below the others.
+
+### `Window:set_title(title: string)`
+
+Changes the title.
+
+### `Window:is_open()` → `boolean`
+
+Whether the user has not closed it yet.
+
+### `ui.column(controls: Control[], options?: GroupOptions)` → `Control`
+
+Puts controls below each other. Those with `grow` share the height that is left.
+
+### `ui.row(controls: Control[], options?: GroupOptions)` → `Control`
+
+Puts controls next to each other. Those with `grow` share the width that is left.
+
+### `ui.tabs(options: TabsOptions)` → `Control`
+
+Pages, of which one is shown.
+
+### `ui.space(size?: number)` → `Control`
+
+Takes the space that is left, or with a size exactly that much.
+
+### `ui.label(options: LabelOptions)` → `Control`
+
+Text, in as many lines as it needs.
+
+### `ui.button(options: ButtonOptions)` → `Control`
+
+A button.
+
+### `ui.switch(options: SwitchOptions)` → `Control`
+
+For what is on or off, at once.
+
+### `ui.check(options: SwitchOptions)` → `Control`
+
+A check box, for one of several choices.
+
+### `ui.slider(options: SliderOptions)` → `Control`
+
+A number between two others.
+
+### `ui.progress(options: ProgressOptions)` → `Control`
+
+How much of something is done.
+
+### `ui.input(options: InputOptions)` → `Control`
+
+One line of text from the user.
+
+### `ui.editor(options: EditorOptions)` → `Control`
+
+Many lines of text from the user.
+
+### `ui.choice(options: ChoiceOptions)` → `Control`
+
+One of several items, which open as a menu.
+
+### `ui.list(options: ListOptions)` → `Control`
+
+Items below each other, of which one can be selected.
+
+### `ui.table(options: TableOptions)` → `Control`
+
+Rows with columns, of which one can be selected.
+
+### `Control:text()` → `string`
+
+Gives what the user has written, or the text or label of any other control.
+
+### `Control:set_text(text: string)`
+
+Replaces the text. Like the other functions that change a control, it does not call `on_change`.
+
+### `Control:value()` → `number`
+
+Gives the value of a slider or progress.
+
+### `Control:set_value(value: number)`
+
+Moves a slider or progress. The value is limited to what is possible.
+
+### `Control:is_on()` → `boolean`
+
+Whether a switch or check is on.
+
+### `Control:set_on(on: boolean)`
+
+Turns a switch or check on or off.
+
+### `Control:selected()` → `integer?`
+
+Gives the number of the item, row or page that is selected, from 1.
+
+### `Control:select(index?: integer)`
+
+Selects an item, row or page. Without a number, none.
+
+### `Control:set_items(items: string[])`
+
+Replaces the items of a choice or list.
+
+### `Control:set_rows(rows: string[][])`
+
+Replaces the rows of a table.
+
+### `Control:set_disabled(disabled: boolean)`
+
+Whether the user can use it. For a group, this is about all in it.
+
+### `Control:set_hidden(hidden: boolean)`
+
+Whether it takes up space and is shown.
+
+### `Control:focus()`
+
+Lets the keyboard go to it.
+
+### `Control:add(control: Control)`
+
+Adds a control at the end of a column or row.
+
+### `ui.ask(question: Question, window?: Window)` → `integer?`, or `nil` and an error
+
+Shows a dialog and gives the number of the button, or `nil` if it was closed. It blocks the window. Waits.
+
+### `ui.open_files(options?: FileOptions, window?: Window)` → `string[]`, or `nil` and an error
+
+Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`. Waits.
+
+### `ui.save_file(options?: FileOptions, window?: Window)` → `string?`, or `nil` and an error
+
+Lets the user choose where to save. Writes nothing; `fs.write` is needed for that. Waits.
+
+### `ui.choose_folder(options?: FileOptions, window?: Window)` → `string?`, or `nil` and an error
+
+Lets the user choose a folder. Waits.
+
+### WindowOptions
+
+Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
+
+- `title: string`
+- `width?: number`
+- `height?: number`
+- `resizable?: boolean`
+- `on_close?: function`
+- `menus?: MenuItem[]`
+
+### MenuItem
+
+Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and works everywhere in the window. `items` open next to it.
+
+- `text?: string`
+- `key?: string`
+- `on_click?: function`
+- `disabled?: boolean`
+- `checked?: boolean`
+- `items?: MenuItem[]`
+
+### GroupOptions
+
+`gap` is between the controls, 12 if not given, `padding` around all of them.
+
+- `gap?: number`
+- `padding?: number`
+- `scroll?: boolean`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### LabelOptions
+
+`style` is "plain", "dim", "strong" or "title".
+
+- `text: string`
+- `style?: string`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### ButtonOptions
+
+Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+
+- `text: string`
+- `on_click?: function`
+- `default?: boolean`
+- `cancel?: boolean`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### SwitchOptions
+
+`on_change` gets whether it is on.
+
+- `text: string`
+- `on?: boolean`
+- `on_change?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### SliderOptions
+
+From 0 to 1 if not given. `on_change` gets the value.
+
+- `label?: string`
+- `value?: number`
+- `min?: number`
+- `max?: number`
+- `step?: number`
+- `on_change?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### ProgressOptions
+
+`value` is from 0 to 1.
+
+- `label?: string`
+- `value?: number`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### InputOptions
+
+`hint` is shown as long as it is empty. Both functions get the text; `on_submit` is for Enter.
+
+- `label?: string`
+- `text?: string`
+- `hint?: string`
+- `password?: boolean`
+- `on_change?: function`
+- `on_submit?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### EditorOptions
+
+For several lines, at most 100,000 characters. `on_change` gets the text.
+
+- `label?: string`
+- `text?: string`
+- `hint?: string`
+- `on_change?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### ChoiceOptions
+
+`on_change` gets the number of the item, from 1. `hint` is shown as long as none is selected.
+
+- `label?: string`
+- `items: string[]`
+- `selected?: integer`
+- `on_change?: function`
+- `hint?: string`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### ListOptions
+
+Both functions get the number of the item, from 1. `on_open` is for a double click and Enter.
+
+- `label?: string`
+- `items: string[]`
+- `selected?: integer`
+- `on_change?: function`
+- `on_open?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### Column
+
+Columns without a width share what is left. With `right`, the texts end at the right, as numbers should.
+
+- `title: string`
+- `width?: number`
+- `right?: boolean`
+
+### TableOptions
+
+Each row is a list of texts. Both functions get the number of the row, from 1. `on_open` is for a double click and Enter.
+
+- `label?: string`
+- `columns: Column[]`
+- `rows: string[][]`
+- `selected?: integer`
+- `on_change?: function`
+- `on_open?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### Page
+
+One of the tabs.
+
+- `title: string`
+- `controls: Control[]`
+
+### TabsOptions
+
+`on_change` gets the number of the page, from 1.
+
+- `pages: Page[]`
+- `selected?: integer`
+- `on_change?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### Question
+
+`icon` is "none", "info", "warning" or "error". Without `buttons` there is OK.
+
+- `text: string`
+- `details?: string`
+- `title?: string`
+- `buttons?: string[]`
+- `icon?: string`
+
+### FileType
+
+Such as `{ name = "Pictures", patterns = { "*.png", "*.jpg" } }`.
+
+- `name: string`
+- `patterns: string[]`
+
+### FileOptions
+
+`folder` is where it starts, `name` the name of the file at the start.
+
+- `title?: string`
+- `folder?: string`
+- `name?: string`
+- `types?: FileType[]`
+- `several?: boolean`

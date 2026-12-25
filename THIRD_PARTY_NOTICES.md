@@ -7,4 +7,4 @@
 | [tomlc17](https://github.com/cktan/tomlc17) | R261116 | MIT, Copyright (c) 2024-2026, CK Tan | Reads `app.toml`. Downloaded by the build |
 | [allyourcodebase/SDL](https://github.com/allyourcodebase/SDL) | `20fa050` | MIT, in `build-support/sdl/LICENSE-SDL-build` | The recipe in `build-support/sdl`, adapted, by way of termica |
 
-`src/render` comes from [brim](https://github.com/peniel-r/brim), under the same license and copyright as Lunette.
+`src/render`, and `edit` and `accessible` in `src/ui`, come from [brim](https://github.com/peniel-r/brim), under the same license and copyright as Lunette.

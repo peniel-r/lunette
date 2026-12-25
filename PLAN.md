@@ -37,12 +37,16 @@ Done when everything that waits is asynchronous, and every refusal names the cap
 
 ## 3 Windows and forms
 
-- [ ] Any number of windows, layout, menus, dialogs
-- [ ] Controls from brim: button, switch, check box, choice, slider, progress, text input
-- [ ] New controls: list, table, tabs, text of several lines
-- [ ] Screen readers, contrast themes
+- [x] Any number of windows, layout, menus, dialogs, see [DESIGN.md](DESIGN.md#windows-and-forms)
+- [x] Controls: button, switch, check box, choice, slider, progress, text input
+- [x] New controls: list, table, tabs, text of several lines
+- [x] Screen readers, contrast themes, light and dark
+- [x] `examples/settings`
+- [ ] Try it with a person: Narrator, a real input method, two monitors with different scaling
 
-Done when a settings form can be used with the keyboard, with a screen reader, and on two monitors with different scaling.
+Done when a settings form can be used with the keyboard, with a screen reader, and on two monitors with different scaling. The tests cover the first two; the development PC has one monitor.
+
+Ideas: programs without a console window, an icon for each app, sorting tables, `TextPattern` so that screen readers can walk through an editor, pictures in forms (with the canvas).
 
 ## 4 Canvas and input
 

@@ -42,7 +42,8 @@ static void note_destroyed(void *object) {
     g_destroyed[g_destroyed_count++ % 8] = *(int *)object;
 }
 
-static const ObjectType NUMBER = { "Number", note_destroyed }, OTHER = { "Other", note_destroyed };
+static const ObjectType NUMBER = { .name = "Number", .destroy = note_destroyed },
+                        OTHER  = { .name = "Other", .destroy = note_destroyed };
 
 static Handles g_family;
 
@@ -79,7 +80,9 @@ static void check_handles(void) {
     ok = true;
     for (int i = 0; i < 100; i++) {
         ok = handles_add(&g_family, &NUMBER, &values[0], &children[i]) && ok;
-        ok = handles_add(&g_family, &(const ObjectType){ "Parent", destroy_child }, &children[i], &parents[i]) && ok;
+        ok = handles_add(&g_family, &(const ObjectType){ .name = "Parent", .destroy = destroy_child }, &children[i],
+                         &parents[i]) &&
+             ok;
     }
     g_destroyed_count = 0;
     handles_close_all(&g_family);
@@ -164,6 +167,7 @@ static void check_descriptions(void) {
         { "f", "", " later  Number? | error" },
         { "f", "a: string[], b?: Item[]", "integer{}? | error" },
         { "f", "a: Item, b: Number[]", "Item" },
+        { "f", "a: string[][], b?: function, c?: Late", "integer[][]" },
     };
     static const char *const WRONG[][3] = {
         { "", "", "" },
@@ -195,14 +199,16 @@ static void check_descriptions(void) {
         { "f", "...: string", "" },
         { "f", "...: any, a: string", "" },
         { "f", "...: any", "" }, // Lua values, although the function belongs to a module
-        { "f", "a: function", "" },
+        { "f", "a: any", "" },
         { "f", "a: any[]", "" },
-        { "f", "a: string[][]", "" },
+        { "f", "a: function[]", "" },
+        { "f", "", "function" },
+        { "f", "a: string[][][]", "" },
+        { "f", "a: string{}[]", "" },
         { "f", "a: []", "" },
         { "f", "a: Bad", "" },
         { "f", "a: Empty", "" },
         { "f", "a: End", "" },
-        { "f", "a: Late", "" },
         { "f", "", "Bad[]" },
         { "f", "", "any" },
     };
@@ -316,7 +322,7 @@ static const RecordType TEST_RECORDS[] = {
 static void destroy_tool(void *object) {
     app_free(((Tool *)object)->app, object, sizeof(Tool));
 }
-static const ObjectType        TOOL         = { "Tool", destroy_tool };
+static const ObjectType        TOOL         = { .name = "Tool", .destroy = destroy_tool };
 static const ObjectType *const TEST_TYPES[] = { &TOOL, nullptr };
 
 static CallStatus test_tool(Call *call) {
@@ -338,6 +344,7 @@ static const Function TEST_FUNCTIONS[] = {
     { "thing", test_same, "thing: Thing", "Thing", nullptr, "." },
     { "things", test_same, "things: Thing[]", "Thing[]", nullptr, "." },
     { "texts", test_same, "texts: string[]", "string[]", nullptr, "." },
+    { "rows", test_same, "rows: string[][]", "string[][]", nullptr, "." },
     { "map", test_same, "map: string{}", "string{}", nullptr, "." },
     { "records", test_records, "wrong: boolean", "Thing[]", nullptr, "." },
     { "tool", test_tool, "", "Tool", nullptr, "." },
@@ -428,6 +435,14 @@ static const struct {
       "local m = test.map { a = 'x', ['b\\0'] = '' } assert(m.a == 'x' and m['b\\0'] == '' and next(test.map {}) == "
       "nil)",
       nullptr },
+    { "lists of lists go both ways",
+      "local r = test.rows { { 'a', 'b' }, {}, { 'c' } } assert(#r == 3 and r[1][2] == 'b' and #r[2] == 0 and r[3][1] "
+      "== "
+      "'c')",
+      nullptr },
+    { "a wrong value in a list of lists", "test.rows { { 'a' }, { 'b', 3 } }",
+      "rows[2][2] must be string, got number" },
+    { "a list instead of a list of lists", "test.rows { 'a' }", "rows[1] must be string[], got string" },
     { "records as a result", "local r = test.records(false) assert(#r == 2 and r[2].size == 7 and r[1].size == nil)",
       nullptr },
     { "a field that is not what its description says", "test.records(true)", "a field returned something else" },

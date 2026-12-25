@@ -145,13 +145,14 @@ static Surface *draw_form(Renderer *renderer, HWND window, bool over_children) {
     float    dpi = (float)GetDpiForWindow(window);
     Surface *surface =
         surface_create(renderer, window, (uint32_t)client.right, (uint32_t)client.bottom, dpi, over_children);
-    Text *text = text_create(renderer, L"", L"", L"Direct2D form with an SDL_GPU canvas", 1000);
+    static const wchar_t TEXT[] = L"Direct2D form with an SDL_GPU canvas";
+    Layout              *text   = layout_create(renderer, FONT_BODY, TEXT, wcslen(TEXT), 1000, LAYOUT_LINE);
     if (surface != nullptr && text != nullptr) {
         surface_begin(surface, FORM);
-        surface_text(surface, text, 10, 8, 20, 0xFFFFFFFF);
+        surface_layout(surface, text, 10, 8, 0xFFFFFFFF);
         surface_end(surface);
     }
-    text_destroy(text);
+    layout_destroy(text);
     return surface;
 }
 
@@ -286,8 +287,8 @@ int main(int argc, char **argv) {
                                   module, nullptr);
     HWND child  = CreateWindowExW(0, L"LunetteCanvas", L"", WS_CHILD | WS_VISIBLE, 20, 50, 200, 150, window, nullptr,
                                   module, nullptr);
-    Renderer *renderer = renderer_create(
-        &(RendererOptions){ .font_family = L"Segoe UI", .font_size = 13, .icon_font = L"Segoe Fluent Icons" });
+    Renderer *renderer =
+        renderer_create(&(RendererOptions){ .family = L"Segoe UI", .size = 13, .icon_family = L"Segoe Fluent Icons" });
     if (window == nullptr || child == nullptr || renderer == nullptr) {
         puts("FAIL  no window or no Direct2D");
         return 1;

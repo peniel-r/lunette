@@ -13,6 +13,7 @@ typedef struct {
 typedef struct {
     const char *name;              // As Lua sees it, such as "Buffer"
     void (*destroy)(void *object); // nullptr: Lua owns the object, so it is not in this table
+    void (*drop)(void *object);    // When no script can reach it any more, such as a window. nullptr: destroy
 } ObjectType;
 
 typedef struct {
@@ -26,6 +27,8 @@ typedef struct {
 void *handles_get(const Handles *handles, Handle handle, const ObjectType *type);
 // False if it was closed already
 bool handles_close(Handles *handles, Handle handle);
+// The same when no script can reach it any more
+bool handles_drop(Handles *handles, Handle handle);
 // Newest first, because objects may need older ones. Then frees the table, which can be used again
 void handles_close_all(Handles *handles);
 

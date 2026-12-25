@@ -21,7 +21,7 @@ static void destroy(void *object) {
     app_free(awake->app, awake, sizeof(*awake));
 }
 
-static const ObjectType AWAKE = { "Awake", destroy };
+static const ObjectType AWAKE = { .name = "Awake", .destroy = destroy };
 
 static CallStatus power_keep_awake(Call *call) {
     wchar_t reason[REASON_MAX + 1] = L"";

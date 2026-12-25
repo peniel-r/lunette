@@ -10,6 +10,11 @@ struct Loop {
     uint32_t    timer_count, timer_capacity;
     uint32_t    working; // Started and not yet given out by loop_next
     uint64_t    order;
+    int         holds;
+    bool        is_interrupted, is_pumping;
+    void (*pump)(void);
+    void (*turn)(void *user);
+    void *turn_user;
 
     PTP_CLEANUP_GROUP   group;
     TP_CALLBACK_ENVIRON environment;
@@ -157,10 +162,61 @@ Operation *loop_next(Loop *loop, bool wait) {
             operation->is_done = true;
             return operation;
         }
-        if (!wait || (loop->working == 0 && loop->timer_count == 0)) {
+        if (!wait || loop->is_interrupted || (loop->working == 0 && loop->timer_count == 0 && loop->holds <= 0)) {
+            loop->is_interrupted = false;
             return nullptr;
         }
-        WaitForSingleObject(loop->wake, timeout);
+        if (loop->pump == nullptr) {
+            WaitForSingleObject(loop->wake, timeout);
+        } else if (MsgWaitForMultipleObjectsEx(1, &loop->wake, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+                   WAIT_OBJECT_0 + 1) {
+            loop_pump(loop);
+        }
+    }
+}
+
+// ---- Windows
+
+void loop_hold(Loop *loop, int change) {
+    if (loop != nullptr) {
+        loop->holds += change;
+        loop->is_interrupted = true; // Perhaps there is nothing to wait for any more
+    }
+}
+
+bool loop_is_held(const Loop *loop) {
+    return loop->holds > 0;
+}
+
+void loop_set_pump(Loop *loop, void (*pump)(void)) {
+    loop->pump = pump;
+}
+
+void loop_pump(Loop *loop) {
+    if (loop->pump != nullptr && !loop->is_pumping) {
+        loop->is_pumping = true;
+        loop->pump();
+        loop->is_pumping = false;
+    }
+}
+
+void loop_interrupt(Loop *loop) {
+    if (loop != nullptr) {
+        loop->is_interrupted = true;
+    }
+}
+
+void loop_set_turn(Loop *loop, void (*turn)(void *user), void *user) {
+    if (loop != nullptr) {
+        loop->turn      = turn;
+        loop->turn_user = user;
+    }
+}
+
+void loop_turn(Loop *loop) {
+    if (loop != nullptr && loop->is_pumping && loop->turn != nullptr) {
+        loop->turn(loop->turn_user);
+        loop->is_interrupted = true; // The turn around this one waits for what may have happened already
     }
 }
 
@@ -204,8 +260,13 @@ void loop_destroy(Loop *loop) {
     while (loop->timer_count > 0) {
         loop_release(loop, loop->timers[0]);
     }
-    for (Operation *operation; (operation = loop_next(loop, true)) != nullptr;) {
-        operation->destroy(operation);
+    loop->turn  = nullptr;
+    loop->holds = 0;
+    while (loop->working > 0) { // Messages are still handled: a dialog on another thread needs its window for its end
+        Operation *operation = loop_next(loop, true);
+        if (operation != nullptr) {
+            operation->destroy(operation);
+        }
     }
     if (loop->group != nullptr) {
         CloseThreadpoolCleanupGroupMembers(loop->group, FALSE, nullptr); // Until run_work has returned

@@ -6,9 +6,7 @@
 #include <dcomp.h>
 #include <dwrite.h>
 #include <dxgi1_2.h>
-#include <math.h>
 #include <stdlib.h>
-#include <wchar.h>
 
 namespace {
 
@@ -60,23 +58,13 @@ struct Renderer {
     Com<ID2D1SolidColorBrush> brush;
     Com<IDCompositionDevice>  composition;
     Com<IDWriteFactory>       write;
-    Com<IDWriteTextFormat>    format;
+    Com<IDWriteTextFormat>    formats[FONT_COUNT];
     Com<IDWriteInlineObject>  ellipsis;
-    wchar_t                   icon_font[LF_FACESIZE];
 };
 
-struct Line {
-    Com<IDWriteTextLayout> layout; // Empty without text
+struct Layout {
+    Com<IDWriteTextLayout> text;
     float                  width, height;
-};
-
-struct Text {
-    Line  icon, text;
-    float text_x; // Where the text starts
-};
-struct Image {
-    Com<ID2D1BitmapBrush1> brush;
-    uint32_t               width, height; // In pixels
 };
 
 struct Surface {
@@ -85,11 +73,9 @@ struct Surface {
     Com<ID2D1Bitmap1>        target;
     Com<IDCompositionTarget> root;
     Com<IDCompositionVisual> visual;
-    float                    slide_from, slide_to, slide_seconds; // The last slide
-    double                   slide_start;
 };
 
-bool renderer_has_font(const Renderer *renderer, const wchar_t *family) {
+static bool has_font(const Renderer *renderer, const wchar_t *family) {
     Com<IDWriteFontCollection> fonts;
     UINT32                     index = 0;
     BOOL                       found = FALSE;
@@ -97,10 +83,24 @@ bool renderer_has_font(const Renderer *renderer, const wchar_t *family) {
            SUCCEEDED(fonts->FindFamilyName(family, &index, &found)) && found;
 }
 
-static void choose_icon_font(Renderer *r, const wchar_t *wanted) {
-    if (!renderer_has_font(r, wanted))
-        wanted = L"Segoe MDL2 Assets";
-    wcsncpy(r->icon_font, wanted, LF_FACESIZE - 1);
+static bool create_fonts(Renderer *r, const RendererOptions *options) {
+    const struct {
+        float              size;
+        DWRITE_FONT_WEIGHT weight;
+    } FONTS[FONT_COUNT] = {
+        { 1, DWRITE_FONT_WEIGHT_NORMAL },
+        { 1, DWRITE_FONT_WEIGHT_SEMI_BOLD },
+        { 1.6f, DWRITE_FONT_WEIGHT_SEMI_BOLD },
+        { 0.9f, DWRITE_FONT_WEIGHT_NORMAL },
+    };
+    const wchar_t *icons = has_font(r, options->icon_family) ? options->icon_family : L"Segoe MDL2 Assets";
+    for (int i = 0; i < FONT_COUNT; i++) {
+        if (FAILED(r->write->CreateTextFormat(i == FONT_ICON ? icons : options->family, nullptr, FONTS[i].weight,
+                                              DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                              options->size * FONTS[i].size, L"", r->formats[i].out())))
+            return false;
+    }
+    return SUCCEEDED(r->write->CreateEllipsisTrimmingSign(r->formats[FONT_BODY].ptr, r->ellipsis.out()));
 }
 
 static bool init(Renderer *r, const RendererOptions *options) {
@@ -120,11 +120,7 @@ static bool init(Renderer *r, const RendererOptions *options) {
            SUCCEEDED(DCompositionCreateDevice(r->dxgi.ptr, IID_PPV_ARGS(r->composition.out()))) &&
            SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                          reinterpret_cast<IUnknown **>(r->write.out()))) &&
-           SUCCEEDED(r->write->CreateTextFormat(options->font_family, nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                                options->font_size, L"", r->format.out())) &&
-           SUCCEEDED(r->format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) &&
-           SUCCEEDED(r->write->CreateEllipsisTrimmingSign(r->format.ptr, r->ellipsis.out()));
+           create_fonts(r, options);
 }
 
 Renderer *renderer_create(const RendererOptions *options) {
@@ -133,8 +129,6 @@ Renderer *renderer_create(const RendererOptions *options) {
         destroy(renderer);
         return nullptr;
     }
-    if (renderer != nullptr)
-        choose_icon_font(renderer, options->icon_font);
     return renderer;
 }
 
@@ -142,183 +136,113 @@ void renderer_destroy(Renderer *renderer) {
     destroy(renderer);
 }
 
-constexpr float ANY_SIZE = 100000;
+// ---- Text
 
-static bool init(Line *line, Renderer *r, const wchar_t *text, const wchar_t *font, float max_width) {
-    UINT32              length  = static_cast<UINT32>(wcslen(text));
-    DWRITE_TEXT_METRICS metrics = {};
-    if (length == 0)
-        return true;
-    if (FAILED(r->write->CreateTextLayout(text, length, r->format.ptr, ANY_SIZE, ANY_SIZE, line->layout.out())) ||
-        (font != nullptr && FAILED(line->layout->SetFontFamilyName(font, { 0, length }))) ||
-        FAILED(line->layout->GetMetrics(&metrics)))
+static bool init(Layout *layout, Renderer *r, Font font, const wchar_t *text, size_t length, float width,
+                 LayoutKind kind) {
+    constexpr float     ANY      = 1e6f;
+    DWRITE_TEXT_METRICS metrics  = {};
+    DWRITE_TRIMMING     trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+    width                        = width > 1 ? width : 1;
+    if (FAILED(r->write->CreateTextLayout(text, static_cast<UINT32>(length), r->formats[font].ptr,
+                                          kind == LAYOUT_WRAPPED ? width : ANY, ANY, layout->text.out())) ||
+        FAILED(layout->text->SetWordWrapping(kind == LAYOUT_WRAPPED ? DWRITE_WORD_WRAPPING_WRAP
+                                                                    : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
+        FAILED(layout->text->GetMetrics(&metrics)))
         return false;
-    line->width  = metrics.widthIncludingTrailingWhitespace;
-    line->height = metrics.height;
-    if (line->width > max_width) {
-        DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        line->width              = max_width;
-        return SUCCEEDED(line->layout->SetMaxWidth(max_width)) &&
-               SUCCEEDED(line->layout->SetTrimming(&trimming, r->ellipsis.ptr));
-    }
-    return true;
+    layout->width  = metrics.widthIncludingTrailingWhitespace;
+    layout->height = metrics.height;
+    if (kind != LAYOUT_SHORTENED || layout->width <= width)
+        return true;
+    layout->width = width;
+    return SUCCEEDED(layout->text->SetMaxWidth(width)) &&
+           SUCCEEDED(layout->text->SetTrimming(&trimming, r->ellipsis.ptr));
 }
 
-Text *text_create(Renderer *renderer, const wchar_t *icon, const wchar_t *icon_font, const wchar_t *text,
-                  float max_width) {
-    constexpr float GAP = 6;
-    icon_font           = icon_font[0] != L'\0' ? icon_font : renderer->icon_font;
-    Text *result        = create<Text>();
-    if (result != nullptr && (!init(&result->icon, renderer, icon, icon_font, ANY_SIZE) ||
-                              !init(&result->text, renderer, text, nullptr, max_width))) {
-        destroy(result);
+Layout *layout_create(Renderer *renderer, Font font, const wchar_t *text, size_t length, float width, LayoutKind kind) {
+    Layout *layout = renderer != nullptr ? create<Layout>() : nullptr;
+    if (layout != nullptr && !init(layout, renderer, font, text, length, width, kind)) {
+        destroy(layout);
         return nullptr;
     }
-    if (result != nullptr)
-        result->text_x = result->icon.width + (result->icon.width > 0 && result->text.width > 0 ? GAP : 0);
-    return result;
+    return layout;
 }
 
-void text_destroy(Text *text) {
-    destroy(text);
+void layout_destroy(Layout *layout) {
+    destroy(layout);
 }
 
-float text_width(const Text *text) {
-    return text->text_x + text->text.width;
+float layout_width(const Layout *layout) {
+    return layout != nullptr ? layout->width : 0;
 }
 
-bool text_hit(const Text *text, float x, size_t *index) {
-    BOOL                    trailing = FALSE, inside = FALSE;
-    DWRITE_HIT_TEST_METRICS metrics = {};
-    x -= text->text_x;
-    if (x < 0 || x >= text->text.width ||
-        FAILED(text->text.layout->HitTestPoint(x, text->text.height / 2, &trailing, &inside, &metrics))) {
-        return false;
-    }
-    *index = metrics.textPosition;
-    return true;
+float layout_height(const Layout *layout) {
+    return layout != nullptr ? layout->height : 0;
 }
 
-float text_caret(const Text *text, size_t index) {
+Box layout_caret(const Layout *layout, size_t index) {
     FLOAT                   x = 0, y = 0;
     DWRITE_HIT_TEST_METRICS metrics = {};
-    if (text == nullptr || text->text.layout.ptr == nullptr ||
-        FAILED(text->text.layout->HitTestTextPosition(static_cast<UINT32>(index), FALSE, &x, &y, &metrics)))
-        return 0;
-    return x;
+    if (layout == nullptr ||
+        FAILED(layout->text->HitTestTextPosition(static_cast<UINT32>(index), FALSE, &x, &y, &metrics)))
+        return {};
+    return { x, metrics.top, 0, metrics.height };
 }
 
-size_t text_nearest(const Text *text, float x) {
+// The positions between which the caret is in the line at `y`
+static void find_line(const Layout *layout, float y, UINT32 *first, UINT32 *last) {
+    UINT32 count = 0;
+    layout->text->GetLineMetrics(nullptr, 0, &count);
+    auto *lines = static_cast<DWRITE_LINE_METRICS *>(calloc(count > 0 ? count : 1, sizeof(DWRITE_LINE_METRICS)));
+    *first      = 0;
+    *last       = UINT32_MAX;
+    if (lines != nullptr && SUCCEEDED(layout->text->GetLineMetrics(lines, count, &count))) {
+        UINT32 i = 0;
+        for (float top = 0; i + 1 < count && y >= top + lines[i].height; i++) {
+            top += lines[i].height;
+            *first += lines[i].length;
+        }
+        // Where Windows has broken a line, its end is the start of the next one
+        UINT32 beyond = lines[i].newlineLength > 0 ? lines[i].newlineLength : i + 1 < count ? 1 : 0;
+        *last         = *first + lines[i].length - (beyond < lines[i].length ? beyond : lines[i].length);
+    }
+    free(lines);
+}
+
+size_t layout_nearest(const Layout *layout, float x, float y) {
     BOOL                    trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS metrics = {};
-    if (text == nullptr || text->text.layout.ptr == nullptr ||
-        FAILED(text->text.layout->HitTestPoint(x, text->text.height / 2, &trailing, &inside, &metrics)))
+    if (layout == nullptr || FAILED(layout->text->HitTestPoint(x, y, &trailing, &inside, &metrics)))
         return 0;
-    return metrics.textPosition + (trailing ? metrics.length : 0);
+    UINT32 first, last, at = metrics.textPosition + (trailing ? metrics.length : 0);
+    find_line(layout, y, &first, &last);
+    return at < first ? first : at > last ? last : at;
 }
 
-static bool create_bitmap(Renderer *r, uint32_t width, uint32_t height, const void *pixels, D2D1_BITMAP_OPTIONS options,
-                          Com<ID2D1Bitmap1> *bitmap) {
-    D2D1_BITMAP_PROPERTIES1 properties = {};
-    properties.pixelFormat             = { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED };
-    properties.dpiX = properties.dpiY = 96; // One unit is one pixel
-    properties.bitmapOptions          = options;
-    return SUCCEEDED(r->context->CreateBitmap({ width, height }, pixels, width * 4, &properties, bitmap->out()));
+size_t layout_selection(const Layout *layout, size_t from, size_t to, Box *boxes, size_t max) {
+    constexpr UINT32        MOST = 128;
+    DWRITE_HIT_TEST_METRICS found[MOST];
+    UINT32                  count = 0;
+    if (layout == nullptr || from >= to ||
+        FAILED(layout->text->HitTestTextRange(static_cast<UINT32>(from), static_cast<UINT32>(to - from), 0, 0, found,
+                                              max < MOST ? static_cast<UINT32>(max) : MOST, &count)))
+        return 0;
+    for (UINT32 i = 0; i < count; i++)
+        boxes[i] = { found[i].left, found[i].top, found[i].width, found[i].height };
+    return count;
 }
 
-static Image *wrap_bitmap(Renderer *r, ID2D1Bitmap1 *bitmap) {
-    D2D1_SIZE_U                   size    = bitmap->GetPixelSize();
-    D2D1_BITMAP_BRUSH_PROPERTIES1 extends = { D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP,
-                                              D2D1_INTERPOLATION_MODE_LINEAR };
-    D2D1_BRUSH_PROPERTIES         look    = { 1, D2D1::Matrix3x2F::Identity() };
-    Image                        *image   = create<Image>();
-    if (image != nullptr && FAILED(r->context->CreateBitmapBrush(bitmap, &extends, &look, image->brush.out()))) {
-        destroy(image);
-        return nullptr;
-    }
-    if (image != nullptr) {
-        image->width  = size.width;
-        image->height = size.height;
-    }
-    return image;
-}
+// ---- Surfaces
 
-Image *image_create(Renderer *renderer, const void *pixels, uint32_t width_px, uint32_t height_px) {
-    Com<ID2D1Bitmap1> bitmap;
-    return create_bitmap(renderer, width_px, height_px, pixels, D2D1_BITMAP_OPTIONS_NONE, &bitmap)
-               ? wrap_bitmap(renderer, bitmap.ptr)
-               : nullptr;
-}
-
-static bool open_svg(ID2D1DeviceContext5 *context, const char *svg, size_t length, D2D1_SIZE_F size,
-                     Com<ID2D1SvgDocument> *document) {
-    Com<IStream> stream;
-    return SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, stream.out())) &&
-           SUCCEEDED(stream->Write(svg, static_cast<ULONG>(length), nullptr)) &&
-           SUCCEEDED(stream->Seek({}, STREAM_SEEK_SET, nullptr)) &&
-           SUCCEEDED(context->CreateSvgDocument(stream.ptr, size, document->out()));
-}
-
-// The size that the drawing itself is meant for, or `otherwise` if it does not say. `scales` is whether Direct2D fits
-// it into the viewport, which needs a view box.
-static D2D1_SIZE_F natural_size(ID2D1SvgElement *root, D2D1_SIZE_F otherwise, bool *scales) {
-    D2D1_SVG_VIEWBOX box   = {};
-    D2D1_SVG_LENGTH  width = {}, height = {};
-    *scales = SUCCEEDED(root->GetAttributeValue(L"viewBox", D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, &box, sizeof(box))) &&
-              box.width > 0 && box.height > 0;
-    if (*scales)
-        return { box.width, box.height };
-    if (FAILED(root->GetAttributeValue(L"width", D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &width, sizeof(width))) ||
-        FAILED(root->GetAttributeValue(L"height", D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &height, sizeof(height))) ||
-        width.units != D2D1_SVG_LENGTH_UNITS_NUMBER || height.units != D2D1_SVG_LENGTH_UNITS_NUMBER ||
-        !(width.value > 0) || !(height.value > 0))
-        return otherwise;
-    return { width.value, height.value };
-}
-
-Image *image_create_svg(Renderer *renderer, const char *svg, size_t length, uint32_t width_px, uint32_t height_px) {
-    ID2D1DeviceContext      *context = renderer->context.ptr;
-    Com<ID2D1DeviceContext5> with_svg; // Since Windows 10, version 1703
-    Com<ID2D1SvgDocument>    document;
-    Com<ID2D1SvgElement>     root;
-    Com<ID2D1Bitmap1>        bitmap;
-    D2D1_SIZE_F              room   = { static_cast<float>(width_px), static_cast<float>(height_px) };
-    bool                     scales = false;
-    if (FAILED(context->QueryInterface(IID_PPV_ARGS(with_svg.out()))) ||
-        !open_svg(with_svg.ptr, svg, length, room, &document))
-        return nullptr;
-    document->GetRoot(root.out());
-    if (root.ptr == nullptr)
-        return nullptr;
-    D2D1_SIZE_F natural = natural_size(root.ptr, room, &scales);
-    float       across = room.width / natural.width, down = room.height / natural.height;
-    float       scale = across < down ? across : down;
-    D2D1_SIZE_F size  = { fmaxf(1, roundf(natural.width * scale)), fmaxf(1, roundf(natural.height * scale)) };
-    if (scales) {
-        root->RemoveAttribute(L"width"); // Without these, it fills the viewport
-        root->RemoveAttribute(L"height");
-    }
-    if (FAILED(document->SetViewportSize(scales ? size : natural)) ||
-        !create_bitmap(renderer, static_cast<uint32_t>(size.width), static_cast<uint32_t>(size.height), nullptr,
-                       D2D1_BITMAP_OPTIONS_TARGET, &bitmap))
-        return nullptr;
-    context->SetTarget(bitmap.ptr);
-    context->SetDpi(96, 96);
-    context->SetTransform(D2D1::Matrix3x2F::Scale(scales ? 1 : scale, scales ? 1 : scale));
-    context->BeginDraw();
-    context->Clear();
-    with_svg->DrawSvgDocument(document.ptr);
-    HRESULT drawn = context->EndDraw();
-    context->SetTransform(D2D1::Matrix3x2F::Identity());
-    context->SetTarget(nullptr);
-    return SUCCEEDED(drawn) ? wrap_bitmap(renderer, bitmap.ptr) : nullptr;
-}
-void image_destroy(Image *image) {
-    destroy(image);
-}
-
-size_t image_bytes(const Image *image) {
-    return static_cast<size_t>(image->width) * image->height * 4;
+static bool create_target(Surface *s, float dpi) {
+    D2D1_BITMAP_PROPERTIES1 bitmap = {};
+    bitmap.pixelFormat             = { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED };
+    bitmap.dpiX                    = dpi;
+    bitmap.dpiY                    = dpi;
+    bitmap.bitmapOptions           = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    Com<IDXGISurface> buffer;
+    return SUCCEEDED(s->swap_chain->GetBuffer(0, IID_PPV_ARGS(buffer.out()))) &&
+           SUCCEEDED(s->renderer->context->CreateBitmapFromDxgiSurface(buffer.ptr, &bitmap, s->target.out()));
 }
 
 static bool init(Surface *s, HWND window, uint32_t width_px, uint32_t height_px, float dpi, bool over_children) {
@@ -332,17 +256,8 @@ static bool init(Surface *s, HWND window, uint32_t width_px, uint32_t height_px,
     desc.BufferCount           = 2;
     desc.SwapEffect            = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode             = DXGI_ALPHA_MODE_PREMULTIPLIED;
-
-    D2D1_BITMAP_PROPERTIES1 bitmap = {};
-    bitmap.pixelFormat             = { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED };
-    bitmap.dpiX                    = dpi;
-    bitmap.dpiY                    = dpi;
-    bitmap.bitmapOptions           = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
-
-    Com<IDXGISurface> buffer;
     return SUCCEEDED(r->factory->CreateSwapChainForComposition(r->d3d.ptr, &desc, nullptr, s->swap_chain.out())) &&
-           SUCCEEDED(s->swap_chain->GetBuffer(0, IID_PPV_ARGS(buffer.out()))) &&
-           SUCCEEDED(r->context->CreateBitmapFromDxgiSurface(buffer.ptr, &bitmap, s->target.out())) &&
+           create_target(s, dpi) &&
            SUCCEEDED(r->composition->CreateTargetForHwnd(window, over_children, s->root.out())) &&
            SUCCEEDED(r->composition->CreateVisual(s->visual.out())) &&
            SUCCEEDED(s->visual->SetContent(s->swap_chain.ptr)) && SUCCEEDED(s->root->SetRoot(s->visual.ptr)) &&
@@ -367,10 +282,11 @@ void surface_destroy(Surface *surface) {
     destroy(surface);
 }
 
-float surface_scale(const Surface *surface) {
-    float dpi_x = 96, dpi_y = 96;
-    surface->target->GetDpi(&dpi_x, &dpi_y);
-    return dpi_x / 96;
+bool surface_resize(Surface *surface, uint32_t width_px, uint32_t height_px, float dpi) {
+    surface->renderer->context->SetTarget(nullptr);
+    surface->target.reset(); // Nobody may hold on to the old buffers
+    return SUCCEEDED(surface->swap_chain->ResizeBuffers(0, width_px, height_px, DXGI_FORMAT_UNKNOWN, 0)) &&
+           create_target(surface, dpi);
 }
 
 void surface_begin(Surface *surface, uint32_t background) {
@@ -379,120 +295,50 @@ void surface_begin(Surface *surface, uint32_t background) {
     surface->target->GetDpi(&dpi_x, &dpi_y);
     context->SetTarget(surface->target.ptr);
     context->SetDpi(dpi_x, dpi_y);
-    // ClearType needs an opaque background
+    // ClearType needs a surface without transparency
     context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     context->BeginDraw();
     context->Clear(color_from(background));
 }
 
 // Beyond half the size, Direct2D would stretch the corners
-static D2D1_ROUNDED_RECT rounded(float x, float y, float width, float height, float radius) {
-    float most = (width < height ? width : height) / 2;
+static D2D1_ROUNDED_RECT rounded(Box box, float radius) {
+    float most = (box.width < box.height ? box.width : box.height) / 2;
     radius     = radius < most ? radius : most;
-    return { { x, y, x + width, y + height }, radius, radius };
+    return { { box.x, box.y, box.x + box.width, box.y + box.height }, radius, radius };
 }
 
-void surface_fill(Surface *surface, float x, float y, float width, float height, float radius, uint32_t color) {
+void surface_fill(Surface *surface, Box box, float radius, uint32_t color) {
     Renderer *r = surface->renderer;
     r->brush->SetColor(color_from(color));
-    r->context->FillRoundedRectangle(rounded(x, y, width, height, radius), r->brush.ptr);
+    r->context->FillRoundedRectangle(rounded(box, radius), r->brush.ptr);
 }
 
-void surface_outline(Surface *surface, float x, float y, float width, float height, float radius, float thickness,
-                     uint32_t color) {
-    Renderer *r    = surface->renderer;
-    float     half = thickness / 2; // Direct2D draws on both sides of the line
+void surface_outline(Surface *surface, Box box, float radius, float thickness, uint32_t color) {
+    Renderer *r      = surface->renderer;
+    float     half   = thickness / 2; // Direct2D draws on both sides of the line
+    Box       middle = { box.x + half, box.y + half, box.width - thickness, box.height - thickness };
     r->brush->SetColor(color_from(color));
-    r->context->DrawRoundedRectangle(
-        rounded(x + half, y + half, width - thickness, height - thickness, radius > half ? radius - half : 0),
-        r->brush.ptr, thickness);
+    r->context->DrawRoundedRectangle(rounded(middle, radius > half ? radius - half : 0), r->brush.ptr, thickness);
 }
 
-void surface_image(Surface *surface, const Image *image, float x, float y, float width, float height, float radius,
-                   float opacity) {
-    constexpr float NEARLY = 0.03f; // The size was rounded to whole pixels
-    float           px     = surface_scale(surface);
-    float           w = static_cast<float>(image->width), h = static_cast<float>(image->height);
-    float           across = width * px / w, down = height * px / h;
-    float           scale = across < down ? across : down;
-    scale                 = fabsf(scale - 1) < NEARLY ? 1 : scale;
-    // On whole pixels, or it would be blurred
-    float left = roundf(x * px + (width * px - w * scale) / 2) / px;
-    float top  = roundf(y * px + (height * px - h * scale) / 2) / px;
-    scale /= px;
-    image->brush->SetTransform(D2D1::Matrix3x2F(scale, 0, 0, scale, left, top));
-    image->brush->SetOpacity(opacity);
-    surface->renderer->context->FillRoundedRectangle(rounded(left, top, w * scale, h * scale, radius),
-                                                     image->brush.ptr);
+void surface_layout(Surface *surface, const Layout *layout, float x, float y, uint32_t color) {
+    if (layout != nullptr) {
+        surface->renderer->brush->SetColor(color_from(color));
+        surface->renderer->context->DrawTextLayout({ x, y }, layout->text.ptr, surface->renderer->brush.ptr,
+                                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
 }
 
-static void draw(Renderer *r, const Line *line, float x, float y, float height) {
-    if (line->width > 0)
-        r->context->DrawTextLayout({ x, y + (height - line->height) / 2 }, line->layout.ptr, r->brush.ptr,
-                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-}
-
-void surface_text(Surface *surface, const Text *text, float x, float y, float height, uint32_t color) {
-    surface->renderer->brush->SetColor(color_from(color));
-    draw(surface->renderer, &text->icon, x, y, height);
-    draw(surface->renderer, &text->text, x + text->text_x, y, height);
-}
-
-void surface_clip(Surface *surface, float x, float y, float width, float height) {
-    surface->renderer->context->PushAxisAlignedClip({ x, y, x + width, y + height }, D2D1_ANTIALIAS_MODE_ALIASED);
+void surface_clip(Surface *surface, Box box) {
+    surface->renderer->context->PushAxisAlignedClip({ box.x, box.y, box.x + box.width, box.y + box.height },
+                                                    D2D1_ANTIALIAS_MODE_ALIASED);
 }
 
 void surface_unclip(Surface *surface) {
     surface->renderer->context->PopAxisAlignedClip();
 }
 
-static double seconds_now() {
-    LARGE_INTEGER count, frequency;
-    QueryPerformanceCounter(&count);
-    QueryPerformanceFrequency(&frequency);
-    return static_cast<double>(count.QuadPart) / static_cast<double>(frequency.QuadPart);
-}
-
-static float slide_position(const Surface *s) {
-    float t = s->slide_seconds > 0 ? static_cast<float>(seconds_now() - s->slide_start) / s->slide_seconds : 1;
-    return s->slide_from + (s->slide_to - s->slide_from) * ease_out(t);
-}
-
-// ease_out in the terms of the compositor. Leaves `animation` empty if there is nothing to animate.
-static void animate(Renderer *r, Com<IDCompositionAnimation> *animation, float from, float to, float seconds) {
-    float distance = to - from;
-    if (seconds <= 0 || FAILED(r->composition->CreateAnimation(animation->out())) ||
-        FAILED((*animation)
-                   ->AddCubic(0, from, 3 * distance / seconds, -3 * distance / (seconds * seconds),
-                              distance / (seconds * seconds * seconds))) ||
-        FAILED((*animation)->End(seconds, to)))
-        animation->reset();
-}
-
-void surface_slide(Surface *surface, float offset_px, float seconds) {
-    Com<IDCompositionAnimation> animation;
-    float                       from = slide_position(surface);
-    surface->slide_from              = from;
-    surface->slide_to                = offset_px;
-    surface->slide_seconds           = seconds;
-    surface->slide_start             = seconds_now();
-    animate(surface->renderer, &animation, from, offset_px, seconds);
-    if (animation.ptr == nullptr || FAILED(surface->visual->SetOffsetY(animation.ptr)))
-        surface->visual->SetOffsetY(offset_px);
-    surface->renderer->composition->Commit();
-}
-
-void surface_fade(Surface *surface, float from, float to, float seconds) {
-    Com<IDCompositionAnimation>   animation;
-    Com<IDCompositionEffectGroup> effect;
-    if (FAILED(surface->renderer->composition->CreateEffectGroup(effect.out())))
-        return;
-    animate(surface->renderer, &animation, from, to, seconds);
-    if (animation.ptr == nullptr || FAILED(effect->SetOpacity(animation.ptr)))
-        effect->SetOpacity(to);
-    surface->visual->SetEffect(effect.ptr);
-    surface->renderer->composition->Commit();
-}
 bool surface_end(Surface *surface) {
     // Without waiting for the screen: redraws that follow each other quickly would hold up the program
     HRESULT drawn = surface->renderer->context->EndDraw();

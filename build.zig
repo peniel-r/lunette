@@ -12,7 +12,7 @@ const lua_sources: []const []const u8 = &.{
     "lutf8lib.c", "lvm.c",     "lzio.c",
 };
 
-// Everything but src/main.c and the renderer
+// Everything but src/main.c and render_source
 const lunette_sources: []const []const u8 = &.{
     "src/base/arena.c",
     "src/base/error.c",
@@ -22,6 +22,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/platform/path.c",
     "src/platform/winrt.c",
     "src/kernel/app.c",
+    "src/kernel/event.c",
     "src/kernel/handle.c",
     "src/kernel/job.c",
     "src/kernel/loop.c",
@@ -33,8 +34,18 @@ const lunette_sources: []const []const u8 = &.{
     "src/bind/json.c",
     "src/bind/require.c",
     "src/bind/scheduler.c",
+    "src/ui/accessible.c",
+    "src/ui/control.c",
+    "src/ui/draw.c",
+    "src/ui/edit.c",
+    "src/ui/input.c",
+    "src/ui/layout.c",
+    "src/ui/menu.c",
+    "src/ui/parts.c",
+    "src/ui/window.c",
     "src/modules/buffer.c",
     "src/modules/clipboard.c",
+    "src/modules/dialog.c",
     "src/modules/fs.c",
     "src/modules/log.c",
     "src/modules/net.c",
@@ -45,6 +56,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/program.c",
     "src/modules/system.c",
     "src/modules/time.c",
+    "src/modules/ui.c",
     "src/run.c",
 };
 const lunette_headers: []const []const u8 = &.{
@@ -57,6 +69,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/platform/path.h",
     "src/platform/winrt.h",
     "src/kernel/app.h",
+    "src/kernel/event.h",
     "src/kernel/handle.h",
     "src/kernel/job.h",
     "src/kernel/loop.h",
@@ -68,6 +81,11 @@ const lunette_headers: []const []const u8 = &.{
     "src/bind/json.h",
     "src/bind/require.h",
     "src/bind/scheduler.h",
+    "src/render/render.h",
+    "src/ui/accessible.h",
+    "src/ui/edit.h",
+    "src/ui/ui.h",
+    "src/modules/dialog.h",
     "src/modules/modules.h",
     "src/modules/program.h",
     "src/run.h",
@@ -77,7 +95,11 @@ const lunette_headers: []const []const u8 = &.{
 
 // The Windows Runtime, which has another name in the libraries of the Windows SDK
 const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
-const lunette_libraries: []const []const u8 = &.{ "advapi32", "ole32", "powrprof", "shell32", "shlwapi", "user32", "winhttp" };
+const lunette_libraries: []const []const u8 = &.{
+    "advapi32", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32",
+    "imm32",    "ole32", "oleaut32", "powrprof", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
+};
+const render_source = "src/render/render.cpp";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -125,6 +147,7 @@ pub fn build(b: *std.Build) void {
     lunette.root_module.addIncludePath(lua_source);
     lunette.root_module.addIncludePath(toml_source);
     lunette.root_module.addCSourceFiles(.{ .files = lunette_sources ++ [_][]const u8{"src/main.c"}, .flags = c_flags });
+    lunette.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
     lunette.root_module.linkLibrary(lua);
     lunette.root_module.linkLibrary(toml);
     for (lunette_libraries ++ winrt_libraries) |name| lunette.root_module.linkSystemLibrary(name, .{});
@@ -134,12 +157,13 @@ pub fn build(b: *std.Build) void {
     var found = only == null;
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    for ([_][]const u8{ "fs", "host", "kernel", "net", "package", "process", "system", "task" }) |name| {
+    for ([_][]const u8{ "accessible", "edit", "event", "fs", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
         const exe = b.addExecutable(.{
             .name = b.fmt("{s}-test", .{name}),
+            .win32_manifest = b.path("src/lunette.manifest"),
             .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
         });
         exe.root_module.addIncludePath(b.path("src"));
@@ -147,9 +171,11 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addIncludePath(toml_source);
         exe.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
         exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
+        exe.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
         exe.root_module.linkLibrary(lua);
         exe.root_module.linkLibrary(toml);
         for (lunette_libraries ++ winrt_libraries ++ [_][]const u8{ "psapi", "ws2_32" }) |library| exe.root_module.linkSystemLibrary(library, .{});
+        b.step(b.fmt("{s}-exe", .{name}), b.fmt("Build zig-out/bin/{s}-test.exe, whose argument chooses tests", .{name})).dependOn(&b.addInstallArtifact(exe, .{}).step);
         test_step.dependOn(&b.addRunArtifact(exe).step);
         asan_step.dependOn(addAsanTest(b, name, source, lua_source, toml_source));
     }
@@ -172,6 +198,11 @@ pub fn build(b: *std.Build) void {
     check_wmstack.addDirectoryArg(b.path("examples/wmstack"));
     check_wmstack.expectStdOutEqual("wmstack: 1 file is fine\n");
     test_step.dependOn(&check_wmstack.step);
+    const check_settings = b.addRunArtifact(lunette);
+    check_settings.addArg("check");
+    check_settings.addDirectoryArg(b.path("examples/settings"));
+    check_settings.expectStdOutEqual("settings: 1 file is fine\n");
+    test_step.dependOn(&check_settings.step);
     test_step.dependOn(&check.step);
 
     // The reference is written from the descriptions of the modules
@@ -203,13 +234,29 @@ pub fn build(b: *std.Build) void {
 
 // Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang
 fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath) *std.Build.Step {
-    const clang = b.addSystemCommand(&.{ "clang", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS" });
+    const clang = b.addSystemCommand(&.{ "clang", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS", "-D_WIN32_WINNT=0x0A00" });
+    const render = b.addSystemCommand(&.{ "clang", "-c", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_WIN32_WINNT=0x0A00" });
+    render.addArgs(cpp_flags);
+    render.addPrefixedDirectoryArg("-I", b.path("src"));
+    render.addFileArg(b.path(render_source));
+    render.addFileInput(b.path("src/render/render.h"));
+    render.addArg("-o");
+    const render_object = render.addOutputFileArg("render.o");
+    // Without the manifest, Windows gives the program an old comctl32, which has no dialogs for questions
+    const files = b.addWriteFiles();
+    _ = files.addCopyFile(b.path("src/lunette.manifest"), "lunette.manifest");
+    const windres = b.addSystemCommand(&.{ "windres", "-O", "coff" });
+    windres.addPrefixedDirectoryArg("-I", files.getDirectory());
+    windres.addFileArg(files.add("manifest.rc", "1 24 \"lunette.manifest\"\n"));
+    const manifest = windres.addOutputFileArg("manifest.o");
     clang.addArgs(c_flags);
     clang.addPrefixedDirectoryArg("-I", b.path("src"));
     clang.addPrefixedDirectoryArg("-isystem", lua_source);
     clang.addPrefixedDirectoryArg("-isystem", toml_source);
     for (lunette_sources) |file| clang.addFileArg(b.path(file));
     clang.addFileArg(source);
+    clang.addFileArg(render_object);
+    clang.addFileArg(manifest);
     for (lunette_headers) |file| clang.addFileInput(b.path(file));
     clang.addArg("-w"); // The warnings of Lua and tomlc17 are not ours to fix
     for (lua_sources) |file| clang.addFileArg(lua_source.path(b, file));

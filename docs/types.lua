@@ -448,3 +448,408 @@ function time.now() end
 ---Seconds since 1970, by the clock of the PC, which can be changed.
 ---@return number
 function time.unix() end
+
+---Windows with controls. The functions in the options, such as `on_click`, run as tasks, so they can wait.
+ui = {}
+
+---@class Control
+local Control = {}
+
+---Closes it. Closing it again does nothing.
+function Control:close() end
+
+---@class Window
+local Window = {}
+
+---Closes it. Closing it again does nothing.
+function Window:close() end
+
+---Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
+---@class WindowOptions
+---@field title string
+---@field width? number
+---@field height? number
+---@field resizable? boolean
+---@field on_close? function
+---@field menus? MenuItem[]
+
+---Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and works everywhere in the window. `items` open next to it.
+---@class MenuItem
+---@field text? string
+---@field key? string
+---@field on_click? function
+---@field disabled? boolean
+---@field checked? boolean
+---@field items? MenuItem[]
+
+---`gap` is between the controls, 12 if not given, `padding` around all of them.
+---@class GroupOptions
+---@field gap? number
+---@field padding? number
+---@field scroll? boolean
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`style` is "plain", "dim", "strong" or "title".
+---@class LabelOptions
+---@field text string
+---@field style? string
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+---@class ButtonOptions
+---@field text string
+---@field on_click? function
+---@field default? boolean
+---@field cancel? boolean
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`on_change` gets whether it is on.
+---@class SwitchOptions
+---@field text string
+---@field on? boolean
+---@field on_change? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---From 0 to 1 if not given. `on_change` gets the value.
+---@class SliderOptions
+---@field label? string
+---@field value? number
+---@field min? number
+---@field max? number
+---@field step? number
+---@field on_change? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`value` is from 0 to 1.
+---@class ProgressOptions
+---@field label? string
+---@field value? number
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`hint` is shown as long as it is empty. Both functions get the text; `on_submit` is for Enter.
+---@class InputOptions
+---@field label? string
+---@field text? string
+---@field hint? string
+---@field password? boolean
+---@field on_change? function
+---@field on_submit? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---For several lines, at most 100,000 characters. `on_change` gets the text.
+---@class EditorOptions
+---@field label? string
+---@field text? string
+---@field hint? string
+---@field on_change? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`on_change` gets the number of the item, from 1. `hint` is shown as long as none is selected.
+---@class ChoiceOptions
+---@field label? string
+---@field items string[]
+---@field selected? integer
+---@field on_change? function
+---@field hint? string
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---Both functions get the number of the item, from 1. `on_open` is for a double click and Enter.
+---@class ListOptions
+---@field label? string
+---@field items string[]
+---@field selected? integer
+---@field on_change? function
+---@field on_open? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---Columns without a width share what is left. With `right`, the texts end at the right, as numbers should.
+---@class Column
+---@field title string
+---@field width? number
+---@field right? boolean
+
+---Each row is a list of texts. Both functions get the number of the row, from 1. `on_open` is for a double click and Enter.
+---@class TableOptions
+---@field label? string
+---@field columns Column[]
+---@field rows string[][]
+---@field selected? integer
+---@field on_change? function
+---@field on_open? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---One of the tabs.
+---@class Page
+---@field title string
+---@field controls Control[]
+
+---`on_change` gets the number of the page, from 1.
+---@class TabsOptions
+---@field pages Page[]
+---@field selected? integer
+---@field on_change? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`icon` is "none", "info", "warning" or "error". Without `buttons` there is OK.
+---@class Question
+---@field text string
+---@field details? string
+---@field title? string
+---@field buttons? string[]
+---@field icon? string
+
+---Such as `{ name = "Pictures", patterns = { "*.png", "*.jpg" } }`.
+---@class FileType
+---@field name string
+---@field patterns string[]
+
+---`folder` is where it starts, `name` the name of the file at the start.
+---@class FileOptions
+---@field title? string
+---@field folder? string
+---@field name? string
+---@field types? FileType[]
+---@field several? boolean
+
+---Opens a window with controls below each other. The app runs as long as a window is open, also after `main.lua` has ended.
+---@param options WindowOptions
+---@param controls? Control[]
+---@return Window?
+---@return Error? error
+function ui.window(options, controls) end
+
+---Adds a control below the others.
+---@param control Control
+function Window:add(control) end
+
+---Changes the title.
+---@param title string
+function Window:set_title(title) end
+
+---Whether the user has not closed it yet.
+---@return boolean
+function Window:is_open() end
+
+---Puts controls below each other. Those with `grow` share the height that is left.
+---@param controls Control[]
+---@param options? GroupOptions
+---@return Control
+function ui.column(controls, options) end
+
+---Puts controls next to each other. Those with `grow` share the width that is left.
+---@param controls Control[]
+---@param options? GroupOptions
+---@return Control
+function ui.row(controls, options) end
+
+---Pages, of which one is shown.
+---@param options TabsOptions
+---@return Control
+function ui.tabs(options) end
+
+---Takes the space that is left, or with a size exactly that much.
+---@param size? number
+---@return Control
+function ui.space(size) end
+
+---Text, in as many lines as it needs.
+---@param options LabelOptions
+---@return Control
+function ui.label(options) end
+
+---A button.
+---@param options ButtonOptions
+---@return Control
+function ui.button(options) end
+
+---For what is on or off, at once.
+---@param options SwitchOptions
+---@return Control
+function ui.switch(options) end
+
+---A check box, for one of several choices.
+---@param options SwitchOptions
+---@return Control
+function ui.check(options) end
+
+---A number between two others.
+---@param options SliderOptions
+---@return Control
+function ui.slider(options) end
+
+---How much of something is done.
+---@param options ProgressOptions
+---@return Control
+function ui.progress(options) end
+
+---One line of text from the user.
+---@param options InputOptions
+---@return Control
+function ui.input(options) end
+
+---Many lines of text from the user.
+---@param options EditorOptions
+---@return Control
+function ui.editor(options) end
+
+---One of several items, which open as a menu.
+---@param options ChoiceOptions
+---@return Control
+function ui.choice(options) end
+
+---Items below each other, of which one can be selected.
+---@param options ListOptions
+---@return Control
+function ui.list(options) end
+
+---Rows with columns, of which one can be selected.
+---@param options TableOptions
+---@return Control
+function ui.table(options) end
+
+---Gives what the user has written, or the text or label of any other control.
+---@return string
+function Control:text() end
+
+---Replaces the text. Like the other functions that change a control, it does not call `on_change`.
+---@param text string
+function Control:set_text(text) end
+
+---Gives the value of a slider or progress.
+---@return number
+function Control:value() end
+
+---Moves a slider or progress. The value is limited to what is possible.
+---@param value number
+function Control:set_value(value) end
+
+---Whether a switch or check is on.
+---@return boolean
+function Control:is_on() end
+
+---Turns a switch or check on or off.
+---@param on boolean
+function Control:set_on(on) end
+
+---Gives the number of the item, row or page that is selected, from 1.
+---@return integer?
+function Control:selected() end
+
+---Selects an item, row or page. Without a number, none.
+---@param index? integer
+function Control:select(index) end
+
+---Replaces the items of a choice or list.
+---@param items string[]
+function Control:set_items(items) end
+
+---Replaces the rows of a table.
+---@param rows string[][]
+function Control:set_rows(rows) end
+
+---Whether the user can use it. For a group, this is about all in it.
+---@param disabled boolean
+function Control:set_disabled(disabled) end
+
+---Whether it takes up space and is shown.
+---@param hidden boolean
+function Control:set_hidden(hidden) end
+
+---Lets the keyboard go to it.
+function Control:focus() end
+
+---Adds a control at the end of a column or row.
+---@param control Control
+function Control:add(control) end
+
+---Shows a dialog and gives the number of the button, or `nil` if it was closed. It blocks the window.
+---@async
+---@param question Question
+---@param window? Window
+---@return integer?
+---@return Error? error
+function ui.ask(question, window) end
+
+---Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`.
+---@async
+---@param options? FileOptions
+---@param window? Window
+---@return string[]?
+---@return Error? error
+function ui.open_files(options, window) end
+
+---Lets the user choose where to save. Writes nothing; `fs.write` is needed for that.
+---@async
+---@param options? FileOptions
+---@param window? Window
+---@return string?
+---@return Error? error
+function ui.save_file(options, window) end
+
+---Lets the user choose a folder.
+---@async
+---@param options? FileOptions
+---@param window? Window
+---@return string?
+---@return Error? error
+function ui.choose_folder(options, window) end

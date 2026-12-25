@@ -60,7 +60,7 @@ void *handles_get(const Handles *handles, Handle handle, const ObjectType *type)
     return slot != nullptr && slot->type == type ? slot->object : nullptr;
 }
 
-bool handles_close(Handles *handles, Handle handle) {
+static bool take_out(Handles *handles, Handle handle, bool is_dropped) {
     HandleSlot *slot = find(handles, handle);
     if (slot == nullptr) {
         return false;
@@ -82,8 +82,17 @@ bool handles_close(Handles *handles, Handle handle) {
         handles->free = handle.index + 1;
     }
     handles->count--;
-    type->destroy(object); // Last: it may close or add others, which can move the slots
+    // Last: it may close or add others, which can move the slots
+    (is_dropped && type->drop != nullptr ? type->drop : type->destroy)(object);
     return true;
+}
+
+bool handles_close(Handles *handles, Handle handle) {
+    return take_out(handles, handle, false);
+}
+
+bool handles_drop(Handles *handles, Handle handle) {
+    return take_out(handles, handle, true);
 }
 
 void handles_close_all(Handles *handles) {

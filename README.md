@@ -4,14 +4,23 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 2 is done. Lunette runs apps, with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). There are no windows yet, and the GPU canvas is a prototype. This is what a program should look like one day:
+**Status:** milestone 3 is done, apart from a trial with two monitors and with Narrator. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). GPU graphics exist only as a prototype, audio not yet.
 
 ```lua
-local win = ui.window { title = "Mixer", width = 480, height = 320 }
-local sound <close> = assert(audio.open("loop.ogg"))
-win:add(ui.slider { label = "Volume", on_change = function(v) sound:set_volume(v) end })
-local canvas = win:add(ui.canvas {})
-canvas:on_frame(function(g, dt) g:rect(10, 10, 80, 80, "#4cc2ff") end)
+local progress = ui.progress { label = "Copied" }
+local window
+window = assert(ui.window({ title = "Copy" }, {
+    ui.label { text = "Copies a folder", style = "title" },
+    progress,
+    ui.button { text = "Start", default = true, on_click = function()
+        for i = 1, 100 do
+            time.sleep(0.02) -- the window stays usable
+            progress:set_value(i / 100)
+        end
+        ui.ask({ text = "Done" }, window)
+        window:close()
+    end },
+}))
 ```
 
 ## Run
@@ -21,6 +30,7 @@ An app is a folder with `app.toml` and `main.lua`:
 ```powershell
 lunette check examples/hello                 # looks for mistakes, also misspelled names, without running it
 lunette run examples/hello Ada Grace
+lunette run examples/settings                # a window with settings
 lunette run examples/wmstack                 # talks to WMStack
 ```
 

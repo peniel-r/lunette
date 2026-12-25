@@ -17,6 +17,12 @@ void app_close(App *app) {
     loop_destroy(app->loop); // First: other threads may still use the objects
     app->loop = nullptr;
     handles_close_all(&app->handles);
+    for (int i = 0; i < STATES_MAX && app->states[i].type != nullptr; i++) {
+        app->states[i].type->destroy(app->states[i].state);
+        free(app->states[i].state);
+        app->states[i].type = nullptr;
+    }
+    events_destroy(&app->events);
     arena_destroy(&app->call);
     arena_destroy(&app->kept);
 }
@@ -32,6 +38,21 @@ const Grant *app_grant(const App *app, const char *capability) {
 
 bool app_may(const App *app, const char *capability) {
     return capability == nullptr || app_grant(app, capability) != nullptr;
+}
+
+void *app_state(App *app, const StateType *type) {
+    int i = 0;
+    while (i < STATES_MAX && app->states[i].type != nullptr && app->states[i].type != type) {
+        i++;
+    }
+    if (i == STATES_MAX) {
+        return nullptr;
+    }
+    if (app->states[i].type == nullptr) {
+        app->states[i].state = calloc(1, type->size);
+        app->states[i].type  = app->states[i].state != nullptr ? type : nullptr;
+    }
+    return app->states[i].state;
 }
 
 bool app_count(App *app, size_t size) {

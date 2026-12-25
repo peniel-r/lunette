@@ -81,13 +81,15 @@ const char *parameter_type_name(const Parameter *parameter, char buffer[static 6
     if (parameter->kind != VALUE_LIST && parameter->kind != VALUE_MAP) {
         return plain_name(parameter, parameter->kind);
     }
-    snprintf(buffer, 64, "%s%s", plain_name(parameter, parameter->item), parameter->kind == VALUE_LIST ? "[]" : "{}");
+    snprintf(buffer, 64, "%s%s%s", plain_name(parameter, parameter->item), parameter->kind == VALUE_LIST ? "[]" : "{}",
+             parameter->lists > 0 ? "[]" : "");
     return buffer;
 }
 
 Parameter parameter_item(const Parameter *parameter) {
     Parameter item = *parameter;
-    item.kind      = parameter->item;
+    item.kind      = parameter->lists > 0 ? VALUE_LIST : parameter->item;
+    item.lists     = 0;
     item.optional  = false;
     return item;
 }
@@ -133,7 +135,10 @@ static bool find_plain_type(const Module *module, Text name, Records *records, P
 }
 
 static bool find_type(const Module *module, Text name, Records *records, Parameter *parameter) {
-    ValueKind container = cut_end(&name, "[]") ? VALUE_LIST : cut_end(&name, "{}") ? VALUE_MAP : VALUE_NONE;
+    parameter->lists    = cut_end(&name, "[][]");
+    ValueKind container = parameter->lists > 0 || cut_end(&name, "[]") ? VALUE_LIST
+                          : cut_end(&name, "{}")                       ? VALUE_MAP
+                                                                       : VALUE_NONE;
     if (!find_plain_type(module, name, records, parameter)) {
         return false;
     }
@@ -174,7 +179,7 @@ bool record_parse(const Module *module, const RecordType *type, Records *records
     bool ok        = type->help[0] != 0 && is_name(text_of(type->name));
     for (; new->count < count && ok; new->count++) {
         Parameter *field = &new->fields[new->count];
-        ok = parse_parameter(module, text_cut(&rest, ','), records, field) && field->kind < VALUE_FUNCTION;
+        ok               = parse_parameter(module, text_cut(&rest, ','), records, field) && field->kind != VALUE_ANY;
     }
     return ok || error_set(error, "invalid", "describe", "%s.%s has a wrong description", module->name, type->name);
 }
@@ -242,7 +247,7 @@ bool signature_parse(const Module *module, const Function *function, Records *re
     // Modules never see Lua, so they cannot do anything with its values
     bool has_lua = signature->is_variadic || signature->result.kind >= VALUE_FUNCTION;
     for (int i = 0; i < signature->count; i++) {
-        has_lua = has_lua || signature->parameters[i].kind >= VALUE_FUNCTION;
+        has_lua = has_lua || signature->parameters[i].kind == VALUE_ANY;
     }
     ok = ok && !(has_lua && function->run != nullptr);
     return ok || error_set(error, "invalid", "describe", "%s.%s has a wrong description", module->name, function->name);

@@ -9,14 +9,14 @@ A runtime, not a Windows service: services run in session 0, where there is no d
 ## Architecture
 
 ```text
- app        Lua, and app.toml with its capabilities
- prelude    helpers for forms, in Lua                   → bind
+ app        Lua, and app.toml with its capabilities     → bind
  bind       the only layer that knows lua.h: limits,
             tasks, checks of every call                 → kernel, modules
  kernel     life of an app, its files, handles, capabilities,
             loop for timers and workers                 → platform, base
- modules    ui, gpu, audio, input, fs, process, net,
-            system, device                              → kernel, platform, base
+ modules    ui, fs, process, net, system, ...; later
+            gpu, audio, input, device                   → ui, kernel, platform, base
+ ui         windows, controls, menus, screen readers    → kernel, render, base
  render     Direct2D behind a C interface               → nothing
  platform   Win32, WinRT, SDL                           → base
  base       arenas, text views, errors, JSON, log       → nothing
@@ -30,7 +30,7 @@ A layer may use only what its row names.
 
 **Errors.** Mistakes of the programmer, such as a wrong type or a closed handle, raise. What can go wrong outside returns `nil, err`, where `err` has `code`, `op`, `message` and `os` (the number from Windows). C functions return a status and fill an `Error`.
 
-**No jumps over C.** `lua_error` jumps past every cleanup. So modules do not include `lua.h` and cannot call Lua. `bind` reads the arguments, calls the module, resets the arena of the call, and only then raises.
+**No jumps over C.** `lua_error` jumps past every cleanup. So modules do not include `lua.h` and cannot call Lua. A function that a script passes, such as `on_click`, is a number for them, see [Events](#events). `bind` reads the arguments, calls the module, resets the arena of the call, and only then raises.
 
 **Memory.**
 
@@ -160,7 +160,19 @@ Most modules use a `Job` for this, see [System](#system). Below it, a module des
 
 Timers use time without sleep, as the time limits do. A second of waiting costs no processor time.
 
+### Events
+
+A module that gets a function keeps only its number, and `bind` the function itself. The module posts an event with this number, and in the next turn a new task runs the function. So `on_click` can wait, nothing of Lua runs inside of a window procedure, and events keep their order.
+
+- A number belongs to the module only if its function did not fail. Otherwise the function is forgotten at once.
+- If a click and the end of a `time.sleep` arrive in the same turn, the task that slept goes first.
+- An open window holds the loop, so the app goes on after `main.lua` has ended.
+- While the user moves a window or a menu is open, Windows runs a loop of its own. A timer in it lets the tasks have their turns.
+- An object can have a `drop` besides its `destroy`: when a script loses a window, the window stays open. Only `close` closes it.
+- `on_click` often uses its own button, and then each keeps the other one. Closing the window lets go of all functions in it. For a control that never was in a window, or was taken out of it, this stays until the app ends.
+
 ## Calls
+
 `spikes/calls` measures them on the development PC, with every check of a descriptor: capability, number and types of arguments, handle with generation.
 
 | | |
@@ -180,7 +192,7 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 
 ## Drawing
 
-**Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver.
+**Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver. More in [Windows and forms](#windows-and-forms).
 
 <a id="canvas"></a>**Canvas.** `spikes/canvas` puts an `SDL_GPU` canvas into a child window of such a form. Measured on a GTX 1660 at 60 Hz with SDL 3.4.20:
 
@@ -204,17 +216,34 @@ Not tested yet: other graphics cards, scaling that changes between monitors, inp
 
 **Commands.** Lua records what to draw, C replays it, as in termica. A frame that Lua does not change costs no Lua.
 
+## Windows and forms
+
+`src/ui` knows nothing of Lua, `src/modules/ui.c` nothing of drawing. `tests/ui_test.c` plays the user on a desktop that nobody sees, `tests/accessible_test.c` the screen reader.
+
+- **A control belongs to the group it is in, and to the script as long as that can reach it.** After its window is closed, it is still safe to use, and does nothing.
+- **Our own layout, 500 lines** instead of Clay: columns and rows, `grow`, a gap, and a height that follows from the width. Clay lays out everything anew for each frame, and forms rarely change.
+- **All is drawn again when something changes**, which takes 2 to 3 ms for a full form. Nothing is drawn otherwise. The caret stops blinking after 20 seconds.
+- **Menus and dialogs are those of Windows**, which know the keyboard, screen readers and several monitors. Menus become dark with a function that Windows does not document; without it they are light. Its dialogs for questions are always light.
+- **Dialogs run on a thread of their own**, as the loop that Windows runs in them would hold up the tasks. Closing the task closes the dialog, also while Windows is still loading it.
+- **A file that the user has chosen still needs a capability.** Choosing it could be enough one day, with the broker of milestone 6.
+- **Colors come from Windows**: light or dark, the accent color, and all of them in a contrast theme. An app cannot choose its own, so every app can be read by everyone. Scaling and the size of text also follow Windows, for each monitor.
+- **Setting something from a script posts no event.** Otherwise two controls that follow each other would never stop.
+- **Passwords** are not given to the clipboard, to screen readers or to input methods. Steps by words are off, since they tell about the words.
+- **Lost devices**, for example after a new driver: the renderer and all that depends on it are created again.
+
+Not possible yet: letters with Alt in menus, several selected rows, sorting by a click on a title, reading the text of an editor word by word with a screen reader, and seeing the composition of an input method in our own style.
+
 ## Targets
 
-To be confirmed in milestone 0, then enforced by a benchmark as in brim.
+To be enforced by a benchmark, as in brim. Measured on the development PC with a form that has every kind of control.
 
-| | Target |
-| --- | --- |
-| App with a form, no canvas: private memory | 12 MB |
-| Idle, no timers | 0.2% of one core |
-| Start until the first form is visible | 250 ms |
-| Handling a call from Lua, without the work itself (measured: 0.06 to 0.08 µs) | 0.1 µs |
-| CPU for a frame with 1,000 shapes | 2 ms |
+| | Target | Measured |
+| --- | --- | --- |
+| App with a form, no canvas: private memory | 12 MB | 9 MB, 11 MB after resizing |
+| Idle, no timers | 0.2% of one core | 0.0%; 0.6% while a caret blinks |
+| Start until the first form is visible | 250 ms | 75 to 106 ms |
+| Handling a call from Lua, without the work itself | 0.1 µs | 0.06 to 0.08 µs |
+| CPU for a frame with 1,000 shapes | 2 ms | not yet |
 
 ## Choices
 
@@ -228,7 +257,7 @@ To be confirmed in milestone 0, then enforced by a benchmark as in brim.
 
 | From | What |
 | --- | --- |
-| brim | renderer, controls, text editing, screen readers, layout with Clay, services, tasks, the start of the Lua host |
+| brim | renderer, text editing, screen readers, the look of controls, services, tasks, the start of the Lua host |
 | termica | manifest and lock file of plugins, draw lists, serial ports, SDL recipe |
 | WMStack | pipe that admits only the current user, keyboard hook on a thread of its own, springs. Its zones stay there: Lunette talks to it over its pipe |
 

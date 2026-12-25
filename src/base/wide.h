@@ -8,6 +8,11 @@
 
 #include <wchar.h>
 
+typedef struct {
+    const wchar_t *data; // Not terminated by a zero
+    size_t         length;
+} WideText;
+
 // With a zero after it. nullptr if there is no memory, or if the text has a zero in it or is not UTF-8
 wchar_t *wide_from(Arena *arena, Text text, Error *error);
 // With a zero after it. Halves of a character become U+FFFD. `data` is nullptr if there is no memory

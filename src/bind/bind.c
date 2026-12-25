@@ -5,6 +5,7 @@
 #include <lauxlib.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char ERROR_TYPE[] = "lunette.Error"; // Its address is the key of the metatable in the registry
@@ -190,11 +191,11 @@ static int raise_type(lua_State *L, int index, const Parameter *parameter, const
                          lua_pushfstring(L, "%s must be %s, got %s", push_place(L, place), want, got));
 }
 
-static bool read_value(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter,
-                       const void *metatable, Value *value, const Place *place);
+static bool read_value(lua_State *L, int index, Scheduler *scheduler, const Parameter *parameter, const void *metatable,
+                       Value *value, const Place *place);
 
 // `item` is on top of the stack, and is taken away
-static void read_item(lua_State *L, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+static void read_item(lua_State *L, Scheduler *scheduler, const Parameter *parameter, Value *value,
                       const Place *place) {
     const void *metatable = parameter->kind == VALUE_OBJECT ? metatable_of(L, parameter->type) : nullptr;
     if (!read_value(L, -1, scheduler, parameter, metatable, value, place)) {
@@ -236,7 +237,7 @@ static int find_field(lua_State *L, const Record *record) {
     return -1;
 }
 
-static void read_record(lua_State *L, int table, const Scheduler *scheduler, const Record *record, Value *value,
+static void read_record(lua_State *L, int table, Scheduler *scheduler, const Record *record, Value *value,
                         const Place *outer) {
     Place place       = { outer, outer->argument, outer->depth + 1, {}, 0 };
     value->list.count = (size_t)record->count;
@@ -259,7 +260,7 @@ static void read_record(lua_State *L, int table, const Scheduler *scheduler, con
     }
 }
 
-static void read_list(lua_State *L, int table, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+static void read_list(lua_State *L, int table, Scheduler *scheduler, const Parameter *parameter, Value *value,
                       const Place *outer) {
     Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
     Parameter item    = parameter_item(parameter);
@@ -276,7 +277,7 @@ static void read_list(lua_State *L, int table, const Scheduler *scheduler, const
     }
 }
 
-static void read_map(lua_State *L, int table, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+static void read_map(lua_State *L, int table, Scheduler *scheduler, const Parameter *parameter, Value *value,
                      const Place *outer) {
     Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
     Parameter item    = parameter_item(parameter);
@@ -297,7 +298,7 @@ static void read_map(lua_State *L, int table, const Scheduler *scheduler, const 
 
 // Without metamethods, and without new values in Lua: those could start finalizers of the script, which may close an
 // object that was already read. Raises for what is wrong in the table
-static bool read_table(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+static bool read_table(lua_State *L, int index, Scheduler *scheduler, const Parameter *parameter, Value *value,
                        const Place *place) {
     constexpr int DEPTH_MAX = 32; // Tables can contain themselves
     int           table     = lua_absindex(L, index);
@@ -316,9 +317,38 @@ static bool read_table(lua_State *L, int index, const Scheduler *scheduler, cons
     return true;
 }
 
+static const char CALLBACKS[] = "lunette.callbacks"; // Its address is the key of the table in the registry
+
+// The table grows here, so the collector has to stand still until all arguments are read. The memory that is missing
+// can make Lua collect, but then it runs no finalizers
+static Callback keep_function(lua_State *L, int index, Scheduler *scheduler) {
+    int function = lua_absindex(L, index);
+    if (!scheduler->has_stopped_collector) {
+        scheduler->has_stopped_collector = true;
+        lua_gc(L, LUA_GCSTOP);
+    }
+    Callback callback = events_take(&scheduler->app->events);
+    if (callback == 0) {
+        luaL_error(L, "not enough memory for the arguments");
+    }
+    luaL_checkstack(L, 2, "too many tables in each other");
+    lua_rawgetp(L, LUA_REGISTRYINDEX, CALLBACKS);
+    lua_pushvalue(L, function);
+    lua_rawseti(L, -2, callback);
+    lua_pop(L, 1);
+    return callback;
+}
+
+static void restart_collector(lua_State *L, Scheduler *scheduler) {
+    if (scheduler->has_stopped_collector) {
+        scheduler->has_stopped_collector = false;
+        lua_gc(L, LUA_GCRESTART);
+    }
+}
+
 // Strict: Lua itself would take "10" for a number and 10 for a text
-static bool read_value(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter,
-                       const void *metatable, Value *value, const Place *place) {
+static bool read_value(lua_State *L, int index, Scheduler *scheduler, const Parameter *parameter, const void *metatable,
+                       Value *value, const Place *place) {
     int type = lua_type(L, index), ok = 0;
     if (type == LUA_TNIL || type == LUA_TNONE) {
         value->kind = VALUE_NONE;
@@ -357,6 +387,9 @@ static bool read_value(lua_State *L, int index, const Scheduler *scheduler, cons
             return read_table(L, index, scheduler, parameter, value, place);
         case VALUE_FUNCTION:
             ok = type == LUA_TFUNCTION;
+            if (ok && scheduler->keeps_functions) {
+                value->callback = keep_function(L, index, scheduler);
+            }
             break;
         case VALUE_ANY:
             ok = true;
@@ -388,9 +421,16 @@ static void read_arguments(lua_State *L, const Binding *binding, Call *call) {
 }
 
 static CallStatus run(lua_State *L, const Binding *binding, Call *call) {
+    Scheduler *scheduler = binding->scheduler;
+    events_drop(&scheduler->app->events); // Of a call that raised while it read its arguments
     read_arguments(L, binding, call);
     call->result.kind = VALUE_NONE;
-    return binding->function->run(call);
+    CallStatus status = binding->function->run(call);
+    if (status == CALL_OK || status == CALL_WAITS) {
+        events_keep(&scheduler->app->events);
+    }
+    restart_collector(L, scheduler);
+    return status;
 }
 
 // Returns the number of results, or -1 with a message on top. Lua may raise here, so nothing of the module may be open
@@ -465,7 +505,8 @@ static int dispatch(lua_State *L) {
                           binding->name);
     }
     Call call;
-    call.app = binding->scheduler->app;
+    call.app                            = binding->scheduler->app;
+    binding->scheduler->keeps_functions = binding->provided == nullptr;
     if (binding->provided != nullptr) {
         read_arguments(L, binding, &call);
         return binding->provided(L, binding->scheduler);
@@ -494,7 +535,7 @@ static int dispatch(lua_State *L) {
 
 // ---- Setting up
 
-// close, __close and __gc of every object. Upvalues: scheduler, type
+// close and __close of every object. Upvalues: scheduler, type
 static int close_object(lua_State *L) {
     Scheduler        *scheduler = lua_touserdata(L, lua_upvalueindex(1));
     const ObjectType *type      = lua_touserdata(L, lua_upvalueindex(2));
@@ -504,6 +545,16 @@ static int close_object(lua_State *L) {
         return scheduler_close_task(L, scheduler, object);
     }
     handles_close(&scheduler->app->handles, *(const Handle *)object);
+    return 0;
+}
+
+static int drop_object(lua_State *L) {
+    Scheduler        *scheduler = lua_touserdata(L, lua_upvalueindex(1));
+    const ObjectType *type      = lua_touserdata(L, lua_upvalueindex(2));
+    const void       *object    = to_object(L, 1, metatable_of(L, type));
+    if (object != nullptr) {
+        handles_drop(&scheduler->app->handles, *(const Handle *)object);
+    }
     return 0;
 }
 
@@ -535,7 +586,7 @@ static void create_type(lua_State *L, Scheduler *scheduler, const ObjectType *ty
     lua_setfield(L, -2, "__index");
     add_type_function(L, scheduler, type, "__close", close_object);
     if (type->destroy != nullptr) {
-        add_type_function(L, scheduler, type, "__gc", close_object);
+        add_type_function(L, scheduler, type, "__gc", drop_object);
     }
     add_type_function(L, scheduler, type, "__tostring", object_to_text);
     lua_pushstring(L, type->name);
@@ -609,6 +660,8 @@ static int set_up(lua_State *L) {
     lua_pushliteral(L, "Error");
     lua_setfield(L, -2, "__name");
     lua_rawsetp(L, LUA_REGISTRYINDEX, ERROR_TYPE);
+    lua_newtable(L);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, CALLBACKS);
     for (size_t i = 0; i < setup->count; i++) {
         const Module *module = setup->modules[i];
         for (const ObjectType *const *type = module->types; type != nullptr && *type != nullptr; type++) {
@@ -637,6 +690,51 @@ bool bind_modules(Scheduler *scheduler, const Module *const *modules, size_t cou
         return error_set(error, "failed", "set up", "%s", host_error(scheduler->host));
     }
     return setup.ok;
+}
+
+// ---- Events
+
+// Leaves the function and its argument on the stack, for scheduler_start
+static int push_event(lua_State *L) {
+    const Event *event    = lua_touserdata(L, 1);
+    Parameter    declared = { .kind = event->argument->kind };
+    lua_rawgetp(L, LUA_REGISTRYINDEX, CALLBACKS);
+    lua_rawgeti(L, -1, event->callback);
+    push_value(L, &declared, event->argument);
+    return 2;
+}
+
+// The keys exist, so this needs no memory
+static int forget_functions(lua_State *L) {
+    Events *events = lua_touserdata(L, 1);
+    lua_rawgetp(L, LUA_REGISTRYINDEX, CALLBACKS);
+    for (Callback callback; (callback = events_forget(events)) != 0;) {
+        lua_pushboolean(L, 0);
+        lua_rawseti(L, -2, callback);
+    }
+    return 0;
+}
+
+void bind_start_events(Scheduler *scheduler) {
+    lua_State *L                     = host_state(scheduler->host);
+    Events    *events                = &scheduler->app->events;
+    scheduler->has_stopped_collector = false; // The host has started it again if a call raised
+    for (Event *event; (event = events_next(events)) != nullptr;) {
+        lua_pushcfunction(L, push_event);
+        lua_pushlightuserdata(L, event);
+        if (host_call(L, "handling an event", 1, 2) != HOST_OK || scheduler_start(scheduler, 1) == nullptr) {
+            scheduler_report(scheduler);
+        }
+        free(event);
+    }
+    events_drop(events);
+    if (events->released != 0) {
+        lua_pushcfunction(L, forget_functions);
+        lua_pushlightuserdata(L, events);
+        if (host_call(L, "forgetting functions", 1, 0) != HOST_OK) {
+            scheduler_report(scheduler);
+        }
+    }
 }
 
 HostStatus bind_call(lua_State *L, App *app, const char *what, int arguments, int results) {

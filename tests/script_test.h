@@ -20,15 +20,20 @@ typedef struct {
     const char *what, *code, *error; // nullptr: it must work
 } Script;
 
-static inline bool running_start(Running *running, const Package *package) {
+static inline bool running_start_with(Running *running, const Package *package, const Module *const *modules,
+                                      size_t count) {
     static const HostLimits LIMITS = { .memory_max = 256 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
     Error                   error  = {};
     running->host                  = nullptr;
     bool ok = app_open(&running->app, package) && (running->host = host_create(&LIMITS)) != nullptr;
     scheduler_open(&running->scheduler, running->host, &running->app);
-    ok = ok && bind_modules(&running->scheduler, MODULES, MODULE_COUNT, &error);
+    ok = ok && bind_modules(&running->scheduler, modules, count, &error);
     check(ok, "an app starts", error.message);
     return ok;
+}
+
+static inline bool running_start(Running *running, const Package *package) {
+    return running_start_with(running, package, MODULES, MODULE_COUNT);
 }
 
 static inline void running_stop(Running *running) {
@@ -55,6 +60,66 @@ static inline void running_check(Running *running, const Script *scripts, size_t
     }
     while (loop_next(running->app.loop, true) != nullptr) {} // Work of tasks that were closed goes on for a moment
     check(running->app.call.used == 0 && running->app.memory == 0, "no memory is left", "there is some");
+}
+
+static inline bool is_desktop_hidden(void) {
+    wchar_t name[64] = {};
+    return GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, name, sizeof(name) - sizeof(wchar_t),
+                                     nullptr) &&
+           wcscmp(name, L"WinSta0") != 0;
+}
+
+// Runs this test again on a desktop that nobody sees, and ends with its result. There it returns true. Only a new
+// process has all of its threads there, also those that show dialogs. Each window station has a clipboard, so what the
+// user has copied stays
+static inline bool leave_desktop(void) {
+    if (is_desktop_hidden()) {
+        return true;
+    }
+    // Windows gives the same station to every process that asks. So one test at a time, until its process ends
+    HANDLE turn = CreateMutexW(nullptr, FALSE, L"Local\\LunetteTestDesktop");
+    DWORD  got  = turn == nullptr ? WAIT_FAILED : WaitForSingleObject(turn, 120'000);
+    if (got != WAIT_OBJECT_0 && got != WAIT_ABANDONED) {
+        return false;
+    }
+    HWINSTA station  = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+    wchar_t name[64] = {}, place[80], file[1024];
+    if (station == nullptr || !SetProcessWindowStation(station) || !is_desktop_hidden() ||
+        CreateDesktopW(L"Default", nullptr, nullptr, 0, GENERIC_ALL, nullptr) == nullptr ||
+        !GetUserObjectInformationW(station, UOI_NAME, name, sizeof(name) - sizeof(wchar_t), nullptr) ||
+        GetModuleFileNameW(nullptr, file, 1024) >= 1024) {
+        return false;
+    }
+    swprintf(place, 80, L"%ls\\Default", name);
+    // If this process is stopped, the other one ends too
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = { .BasicLimitInformation.LimitFlags =
+                                                        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+    HANDLE                               job    = CreateJobObjectW(nullptr, nullptr);
+    STARTUPINFOW                         start  = { .cb         = sizeof(start),
+                                                    .lpDesktop  = place,
+                                                    .dwFlags    = STARTF_USESTDHANDLES,
+                                                    .hStdInput  = GetStdHandle(STD_INPUT_HANDLE),
+                                                    .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE),
+                                                    .hStdError  = GetStdHandle(STD_ERROR_HANDLE) };
+    PROCESS_INFORMATION                  other  = {};
+    DWORD                                code   = 1;
+    for (DWORD i = 0; i < 3; i++) {
+        SetHandleInformation(((HANDLE[]){ start.hStdInput, start.hStdOutput, start.hStdError })[i], HANDLE_FLAG_INHERIT,
+                             HANDLE_FLAG_INHERIT);
+    }
+    if (job == nullptr || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
+        !CreateProcessW(file, GetCommandLineW(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &start,
+                        &other)) {
+        return false;
+    }
+    if (!AssignProcessToJobObject(job, other.hProcess)) {
+        TerminateProcess(other.hProcess, 1);
+        return false;
+    }
+    ResumeThread(other.hThread);
+    WaitForSingleObject(other.hProcess, INFINITE);
+    GetExitCodeProcess(other.hProcess, &code);
+    ExitProcess(code);
 }
 
 // ---- A folder on the disk for this process
