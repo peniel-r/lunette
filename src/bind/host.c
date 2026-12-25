@@ -314,6 +314,9 @@ static void wrap_original(lua_State *L, const char *name, lua_CFunction function
 
 // Not here: io, os, package and debug
 static int open_libraries(lua_State *L) {
+    // With its usual settings Lua falls behind when garbage has finalizers, as all objects of Lunette do: memory grew
+    // without end in a loop that created and dropped them
+    lua_gc(L, LUA_GCGEN);
     static const luaL_Reg LIBRARIES[] = {
         { LUA_GNAME, luaopen_base },        { LUA_COLIBNAME, luaopen_coroutine }, { LUA_MATHLIBNAME, luaopen_math },
         { LUA_STRLIBNAME, luaopen_string }, { LUA_TABLIBNAME, luaopen_table },    { LUA_UTF8LIBNAME, luaopen_utf8 },
@@ -411,6 +414,20 @@ size_t host_memory(const Host *host) {
 
 const char *host_error(const Host *host) {
     return host->error;
+}
+
+void host_push_block(lua_State *L, char *block, size_t length) {
+    Host *host = host_of(L);
+    if (length + 1 > host->memory_max - host->memory) {
+        lua_gc(L, LUA_GCCOLLECT); // Lua does not know this memory, so it did not collect in time
+    }
+    if (length + 1 > host->memory_max - host->memory) {
+        host->refused = true;
+        free(block);
+        luaL_error(L, "not enough memory");
+    }
+    host->memory += length + 1;
+    lua_pushexternalstring(L, block, length, reallocate, host); // Which also frees it if this raises
 }
 
 HostStatus host_load(lua_State *L, const char *name, const char *text, size_t length) {

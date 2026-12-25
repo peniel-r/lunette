@@ -13,5 +13,5 @@
             .hash = "N-V-__8AAAMH-QKXb9Ww2J0Gw8Cj2IR7xeUhBXp2kryRRL5n",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "tests", "LICENSE" },
+    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "tests", "docs", "LICENSE" },
 }

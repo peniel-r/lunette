@@ -43,6 +43,10 @@ size_t     host_memory(const Host *host);
 // `what` names the call in messages and must live as long as the call. Pushes nothing on failure.
 [[nodiscard]] HostStatus host_call(lua_State *L, const char *what, int arguments, int results);
 
+// Pushes text without copying it. `block` comes from malloc and has a zero after `length` bytes. Lua owns it from now
+// on, also if this raises, and it counts towards the memory limit. For C functions that Lua calls
+void host_push_block(lua_State *L, char *block, size_t length);
+
 // What went wrong in the last call that failed, with a traceback. Valid until the next one
 const char *host_error(const Host *host);
 

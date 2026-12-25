@@ -5,11 +5,38 @@ const c_flags = &.{ "-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-D
 const cpp_flags = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX" };
 
 // Without what programs cannot have: io, os, package and debug
-const lua_sources = &.{
+const lua_sources: []const []const u8 = &.{
     "lapi.c",     "lauxlib.c", "lbaselib.c", "lcode.c",   "lcorolib.c", "lctype.c",  "ldebug.c",  "ldo.c",
     "ldump.c",    "lfunc.c",   "lgc.c",      "llex.c",    "lmathlib.c", "lmem.c",    "lobject.c", "lopcodes.c",
     "lparser.c",  "lstate.c",  "lstring.c",  "lstrlib.c", "ltable.c",   "ltablib.c", "ltm.c",     "lundump.c",
     "lutf8lib.c", "lvm.c",     "lzio.c",
+};
+
+// Everything but src/main.c and the renderer
+const lunette_sources: []const []const u8 = &.{
+    "src/base/arena.c",
+    "src/base/error.c",
+    "src/kernel/app.c",
+    "src/kernel/handle.c",
+    "src/kernel/module.c",
+    "src/kernel/reference.c",
+    "src/bind/bind.c",
+    "src/bind/host.c",
+    "src/modules/buffer.c",
+    "src/modules/log.c",
+};
+const lunette_headers: []const []const u8 = &.{
+    "src/base/arena.h",
+    "src/base/error.h",
+    "src/base/text.h",
+    "src/kernel/app.h",
+    "src/kernel/handle.h",
+    "src/kernel/module.h",
+    "src/kernel/reference.h",
+    "src/bind/bind.h",
+    "src/bind/host.h",
+    "src/modules/modules.h",
+    "tests/test.h",
 };
 
 pub fn build(b: *std.Build) void {
@@ -41,17 +68,49 @@ pub fn build(b: *std.Build) void {
     });
     lua.root_module.addCSourceFiles(.{ .root = lua_source, .files = lua_sources, .flags = &.{"-std=c99"} });
 
-    const host_test = b.addExecutable(.{
-        .name = "host-test",
+    const lunette = b.addExecutable(.{
+        .name = "lunette",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
-    host_test.root_module.addIncludePath(b.path("src"));
-    host_test.root_module.addIncludePath(lua_source);
-    host_test.root_module.addCSourceFiles(.{ .files = &.{ "src/bind/host.c", "tests/host_test.c" }, .flags = c_flags });
-    host_test.root_module.linkLibrary(lua);
-    host_test.root_module.linkSystemLibrary("psapi", .{});
-    b.step("test", "Run the tests").dependOn(&b.addRunArtifact(host_test).step);
+    lunette.root_module.addIncludePath(b.path("src"));
+    lunette.root_module.addIncludePath(lua_source);
+    lunette.root_module.addCSourceFiles(.{ .files = lunette_sources ++ [_][]const u8{"src/main.c"}, .flags = c_flags });
+    lunette.root_module.linkLibrary(lua);
+    b.installArtifact(lunette);
 
+    const test_step = b.step("test", "Run the tests");
+    const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
+    for ([_][]const u8{ "host", "kernel" }) |name| {
+        const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
+        const exe = b.addExecutable(.{
+            .name = b.fmt("{s}-test", .{name}),
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        });
+        exe.root_module.addIncludePath(b.path("src"));
+        exe.root_module.addIncludePath(lua_source);
+        exe.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
+        exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
+        exe.root_module.linkLibrary(lua);
+        exe.root_module.linkSystemLibrary("psapi", .{});
+        test_step.dependOn(&b.addRunArtifact(exe).step);
+        asan_step.dependOn(addAsanTest(b, name, source, lua_source));
+    }
+
+    // The reference is written from the descriptions of the modules
+    const docs_step = b.step("docs", "Write docs/reference.md and docs/types.lua");
+    const docs = b.addUpdateSourceFiles();
+    docs_step.dependOn(&docs.step);
+    for ([_][2][]const u8{ .{ "reference", "docs/reference.md" }, .{ "types", "docs/types.lua" } }) |doc| {
+        const write = b.addRunArtifact(lunette);
+        write.addArgs(&.{ "doc", doc[0] });
+        const written = write.captureStdOut(.{});
+        docs.addCopyFileToSource(written, doc[1]);
+        const compare = b.addSystemCommand(&.{ "git", "diff", "--no-index", "--exit-code", "--ignore-cr-at-eol" });
+        compare.addFileArg(b.path(doc[1]));
+        compare.addFileArg(written);
+        compare.expectExitCode(0);
+        test_step.dependOn(&compare.step);
+    }
     const calls = b.addExecutable(.{
         .name = "calls-spike",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
@@ -62,20 +121,22 @@ pub fn build(b: *std.Build) void {
     calls.root_module.linkLibrary(lua);
     calls.root_module.linkSystemLibrary("psapi", .{});
     b.step("spike-calls", "Measure calls between Lua and C").dependOn(&b.addRunArtifact(calls).step);
+}
 
-    // Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang
+// Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang
+fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_source: std.Build.LazyPath) *std.Build.Step {
     const clang = b.addSystemCommand(&.{ "clang", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS" });
     clang.addArgs(c_flags);
     clang.addPrefixedDirectoryArg("-I", b.path("src"));
     clang.addPrefixedDirectoryArg("-isystem", lua_source);
-    clang.addFileArg(b.path("src/bind/host.c"));
-    clang.addFileArg(b.path("tests/host_test.c"));
-    clang.addFileInput(b.path("src/bind/host.h"));
+    for (lunette_sources) |file| clang.addFileArg(b.path(file));
+    clang.addFileArg(source);
+    for (lunette_headers) |file| clang.addFileInput(b.path(file));
     clang.addArg("-w"); // Lua's own warnings are not ours to fix
-    inline for (lua_sources) |name| clang.addFileArg(lua_source.path(b, name));
+    for (lua_sources) |file| clang.addFileArg(lua_source.path(b, file));
     clang.addArgs(&.{ "-lpsapi", "-o" });
-    const asan_test = clang.addOutputFileArg("host-test-asan.exe");
-    const run_asan = std.Build.Step.Run.create(b, "run host-test-asan");
-    run_asan.addFileArg(asan_test);
-    b.step("test-asan", "Run the tests with AddressSanitizer").dependOn(&run_asan.step);
+    const exe = clang.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
+    const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));
+    run.addFileArg(exe);
+    return &run.step;
 }

@@ -41,20 +41,22 @@ A layer may use only what its row names.
 | Objects of Lua | `malloc` with a cap | the garbage collector, or the app ends |
 | Objects of Windows and SDL | handle table | they are closed |
 
-Arenas reserve address space and commit it as they grow, so pointers stay valid. They return `nullptr` when full: the arena of base.h ends the program. With AddressSanitizer every allocation gets a block of its own, as in brim, or an arena would hide overflows.
+Arenas reserve address space and commit it as they grow, so pointers stay valid. They return `nullptr` when full: the arena of base.h ends the program. With AddressSanitizer they mark what is not in use, so it finds overflows and use after a reset.
 
 **Zero copy.** `buffer` is memory outside of Lua with typed views, for pixels, samples and vertices. A view of memory that belongs to the GPU or to a callback is valid only for that frame or callback; its generation number makes later use an error. Long text from files can reach Lua through `lua_pushexternalstring` of Lua 5.5 without a copy. Copying is right wherever the owner is unclear.
 
 **Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the coroutine. Workers never touch Lua. The audio thread reads from a ring buffer and never waits for Lua.
 
-**Descriptors.** A module lists its functions in a table: name, arguments, results, capability, one sentence. The table produces the checks at run time, the reference, and types for editors. There is no second place to forget.
+**Descriptors.** A module lists its functions in a table: name, function, parameters, result, capability, one sentence. The table produces the checks at run time, `docs/reference.md`, and `docs/types.lua` for editors. There is no second place to forget: `zig build docs` writes both files, and the tests fail when they are out of date.
 
 ```c
-static const Function AUDIO[] = {
-    { "open", audio_open, "path: string", "Sound", CAP_AUDIO_OUT, "Opens a sound file for playing" },
+static const Function FUNCTIONS[] = {
+    { "open", sound_open, "path: string, volume?: number", "Sound | error", "audio.play", "Opens a sound file." },
+    { "Sound:play", sound_play, "", "", nullptr, "Starts from the beginning." },
 };
 ```
 
+Checks are strict: `"10"` is no number, and an argument too many is an error. A function whose result says `error` can fail, and then gives `nil` and the error. If it fails with `no_memory`, `bind` collects garbage and calls it a second time, since Lua does not see the memory that its garbage holds in objects. So such a function must not have changed anything by then.
 **Capabilities.** `app.toml` lists what an app may do; everything else fails with an error that names the capability. Paths are checked on the opened file, not on their text, so links cannot lead out of a folder. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
 
 ## Time limits
@@ -75,7 +77,9 @@ Each handler gets a call of its own from C. Several in one call would share a li
 
 The clock is real time without the time the PC sleeps. So a module must not wait inside of a call, not even for a dialog.
 
-**Memory.** The cap covers everything Lua allocates. When it is reached, Lua collects garbage but runs no finalizers, and its next normal collection can lie beyond the cap: then garbage with finalizers fills the memory for good. So a call that hit the cap ends with a full collection. Memory handed over with `lua_pushexternalstring` is not counted yet.
+**Memory.** The cap covers everything Lua allocates. When it is reached, Lua collects garbage but runs no finalizers, and its next normal collection can lie beyond the cap: then garbage with finalizers fills the memory for good. So a call that hit the cap ends with a full collection. Text that Lua takes over without a copy counts too. The memory of objects has a limit of its own, 512 MB for each app.
+
+The collector runs in generational mode. In its usual mode Lua 5.5.1 falls behind when garbage has finalizers, as all our objects do: a loop that dropped 1.5 million objects reached 38 MB, and stays below 0.1 MB now.
 
 ## Calls
 
@@ -92,7 +96,7 @@ The clock is real time without the time the PC sleeps. So a module must not wait
 | A host: private memory, time to create | 53 KB, 0.1 ms |
 | 4 MB of text to Lua: copied, without a copy | 1.4 ms, 3 µs |
 
-So checks are not worth avoiding. Text without a copy is worth it for megabytes; at 64 KB there is no clear difference.
+With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 80 ns. So checks are not worth avoiding. Text without a copy is worth it for megabytes; at 64 KB there is no clear difference.
 ## Drawing
 
 **Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver.
@@ -128,7 +132,7 @@ To be confirmed in milestone 0, then enforced by a benchmark as in brim.
 | App with a form, no canvas: private memory | 12 MB |
 | Idle, no timers | 0.2% of one core |
 | Start until the first form is visible | 250 ms |
-| Handling a call from Lua, without the work itself (measured: 0.06 µs) | 0.1 µs |
+| Handling a call from Lua, without the work itself (measured: 0.06 to 0.08 µs) | 0.1 µs |
 | CPU for a frame with 1,000 shapes | 2 ms |
 
 ## Choices

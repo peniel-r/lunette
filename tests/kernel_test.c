@@ -1,0 +1,504 @@
+// Arenas, handles, descriptions of functions, and what scripts can do with them
+#include "bind/bind.h"
+#include "modules/modules.h"
+#include "kernel/reference.h"
+#include "test.h"
+
+#include <stdlib.h>
+
+// ---- Arena
+
+static void check_arena(void) {
+    Arena arena;
+    bool  ok = arena_create(&arena, 100'000);
+    char *a  = arena_push(&arena, 3, 1);
+    int  *b  = arena_push(&arena, sizeof(int), alignof(int));
+    char *c  = arena_push(&arena, 10, 4096);
+    ok       = ok && a != nullptr && b != nullptr && c != nullptr && (uintptr_t)b % alignof(int) == 0;
+    check(ok && (uintptr_t)c % 4096 == 0 && (char *)b >= a + 3 && c >= (char *)(b + 1), "blocks are aligned and apart",
+          "they are not");
+
+    size_t mark = arena.used;
+    char  *d    = arena_push(&arena, 90'000, 1);
+    memset(d, 'x', 90'000);
+    char *too_much = arena_push(&arena, 90'000, 1);
+    arena_reset(&arena, mark);
+    char *again = arena_push(&arena, 90'000, 1);
+    check(too_much == nullptr && again == d && again[0] == 0 && again[89'999] == 0,
+          "a full arena says so, and memory is zero after a reset", "it does not");
+    check(arena_push(&arena, SIZE_MAX, 1) == nullptr && arena_push(&arena, SIZE_MAX - 4096, 4096) == nullptr,
+          "absurd sizes are refused", "they are not");
+    Arena none;
+    check(!arena_create(&none, SIZE_MAX), "an absurd arena is refused", "it is not");
+    arena_destroy(&none);
+    arena_destroy(&arena);
+}
+
+// ---- Handles
+
+static int g_destroyed[8], g_destroyed_count;
+
+static void note_destroyed(void *object) {
+    g_destroyed[g_destroyed_count++ % 8] = *(int *)object;
+}
+
+static const ObjectType NUMBER = { "Number", note_destroyed }, OTHER = { "Other", note_destroyed };
+
+static Handles g_family;
+
+static void destroy_child(void *object) { // Like a window that closes what is in it
+    handles_close(&g_family, *(Handle *)object);
+}
+
+static void check_handles(void) {
+    Handles handles   = {};
+    int     values[3] = { 1, 2, 3 };
+    Handle  h[3], reused;
+    bool    ok = true;
+    for (int i = 0; i < 3; i++) {
+        ok = handles_add(&handles, &NUMBER, &values[i], &h[i]) && ok;
+    }
+    check(ok && handles_get(&handles, h[1], &NUMBER) == &values[1] && handles_get(&handles, h[1], &OTHER) == nullptr,
+          "a handle gives its object, and only as its type", "it does not");
+    ok = handles_close(&handles, h[1]) && !handles_close(&handles, h[1]);
+    ok = handles_add(&handles, &NUMBER, &values[2], &reused) && ok;
+    check(ok && reused.index == h[1].index && handles_get(&handles, h[1], &NUMBER) == nullptr,
+          "an old handle does not reach what took its place", "it does");
+    Handle wrong[] = { {}, { 1'000'000, 1 }, { UINT32_MAX, UINT32_MAX }, { h[0].index, h[0].generation + 1 } };
+    ok             = true;
+    for (size_t i = 0; i < 4; i++) {
+        ok = ok && handles_get(&handles, wrong[i], &NUMBER) == nullptr && !handles_close(&handles, wrong[i]);
+    }
+    check(ok, "made-up handles give nothing", "they do");
+    g_destroyed_count = 0;
+    handles_close_all(&handles);
+    check(g_destroyed_count == 3 && g_destroyed[0] == 3 && g_destroyed[1] == 3 && g_destroyed[2] == 1,
+          "the newest object goes first", "it does not");
+
+    Handle children[100], parents[100];
+    ok = true;
+    for (int i = 0; i < 100; i++) {
+        ok = handles_add(&g_family, &NUMBER, &values[0], &children[i]) && ok;
+        ok = handles_add(&g_family, &(const ObjectType){ "Parent", destroy_child }, &children[i], &parents[i]) && ok;
+    }
+    g_destroyed_count = 0;
+    handles_close_all(&g_family);
+    check(ok && g_destroyed_count == 100 && g_family.count == 0, "an object may close others when it goes",
+          "it breaks the table");
+}
+
+// Random operations against a simple list
+static void check_handles_at_random(void) {
+    constexpr int LIVE_MAX = 500;
+    static Handle live[LIVE_MAX], dead[LIVE_MAX];
+    static int    values[LIVE_MAX];
+    static int   *objects[LIVE_MAX];
+    Handles       handles = {};
+    int           count = 0, dead_count = 0;
+    uint32_t      random = 12345;
+    bool          ok     = true;
+    for (int i = 0; i < 200'000 && ok; i++) {
+        random   = random * 1664525 + 1013904223;
+        int pick = (int)(random >> 8) % LIVE_MAX;
+        if (count < LIVE_MAX && (count == 0 || pick % 2 == 0)) {
+            objects[count] = &values[pick];
+            ok             = handles_add(&handles, &NUMBER, objects[count], &live[count]);
+            count++;
+        } else {
+            pick %= count;
+            ok = handles_get(&handles, live[pick], &NUMBER) == objects[pick] && handles_close(&handles, live[pick]);
+            dead[dead_count++ % LIVE_MAX] = live[pick];
+            count--;
+            live[pick]    = live[count];
+            objects[pick] = objects[count];
+        }
+        ok = ok && handles.count == (uint32_t)count;
+        ok = ok && (dead_count == 0 ||
+                    handles_get(&handles, dead[(uint32_t)i % (uint32_t)(dead_count < LIVE_MAX ? dead_count : LIVE_MAX)],
+                                &NUMBER) == nullptr);
+    }
+    check(ok, "200,000 random operations", "the table is wrong");
+    handles_close_all(&handles);
+}
+
+// ---- Errors from Windows
+
+static void check_errors(void) {
+    Error error = {};
+    bool  ok    = !error_set_os(&error, "open", ERROR_FILE_NOT_FOUND) && strcmp(error.code, "not_found") == 0;
+    ok          = ok && error.os == ERROR_FILE_NOT_FOUND && error.message[0] != 0;
+    error_set_os(&error, "open", 0x80070005); // E_ACCESSDENIED
+    ok = ok && strcmp(error.code, "denied") == 0;
+    error_set_os(&error, "open", 0xDEADBEEF);
+    ok = ok && strcmp(error.code, "failed") == 0 && strstr(error.message, "DEADBEEF") != nullptr;
+    char text[400];
+    for (uint32_t i = 0; i < 16'000; i++) { // Every message of the system has to fit
+        error_set_os(&error, "x", i);
+        ok = ok && strlen(error.message) < sizeof(error.message);
+    }
+    snprintf(text, sizeof(text), "%s %s", error.code, error.message);
+    check(ok, "errors from Windows get a code and a text", text);
+}
+
+// ---- Descriptions
+
+static CallStatus do_nothing(Call *) {
+    return CALL_OK;
+}
+
+static void check_descriptions(void) {
+    static const ObjectType *const TYPES[]    = { &NUMBER, nullptr };
+    static const Module            MODULE     = { .name = "test", .types = TYPES };
+    static const char *const       RIGHT[][3] = {
+        { "f", "", "" },
+        { "f", "a: string", "string" },
+        { "Number:f", " a : integer , b? : Number ", "Number? | error" },
+        { "f", "a: boolean, b: number", "error" },
+    };
+    static const char *const WRONG[][3] = {
+        { "", "", "" },
+        { "1f", "", "" },
+        { "f g", "", "" },
+        { "Other:f", "", "" },
+        { "string:f", "", "" },
+        { "Number:", "", "" },
+        { ":f", "", "" },
+        { "f", "a", "" },
+        { "f", "a:", "" },
+        { "f", ":string", "" },
+        { "f", "a: text", "" },
+        { "f", "a: string,", "" },
+        { "f", "a: string,,b: string", "" },
+        { "f", ",", "" },
+        { "f", "a?: string, b: string", "" },
+        { "f", "a: string b: string", "" },
+        { "f", "a:string,b:string,c:string,d:string,e:string,f:string,g:string,h:string,i:string", "" },
+        { "f", "", "?" },
+        { "f", "", "text" },
+        { "f", "", "| error" },
+        { "f", "", "string |" },
+        { "f", "", "string | nil" },
+        { "f", "", "string | error | error" },
+        { "f", "", "error | error" },
+    };
+    Signature signature;
+    Error     error;
+    for (size_t i = 0; i < sizeof(RIGHT) / sizeof(RIGHT[0]); i++) {
+        Function function = { RIGHT[i][0], do_nothing, RIGHT[i][1], RIGHT[i][2], nullptr, "Help." };
+        if (!signature_parse(&MODULE, &function, &signature, &error)) {
+            check(false, "a right description is accepted", RIGHT[i][1]);
+        }
+    }
+    Function function = { "Number:f", do_nothing, " a : integer , b? : Number ", "Number? | error", nullptr, "Help." };
+    bool ok = signature_parse(&MODULE, &function, &signature, &error) && signature.count == 3 && signature.is_method &&
+              text_equals(signature.name, "f") && text_equals(signature.parameters[1].name, "a") &&
+              signature.parameters[1].kind == VALUE_INTEGER && text_equals(signature.parameters[2].name, "b") &&
+              signature.parameters[2].optional && signature.parameters[2].type == &NUMBER && signature.can_fail &&
+              signature.result.optional && signature.result.type == &NUMBER;
+    check(ok, "a description is understood", "it is not");
+    for (size_t i = 0; i < sizeof(WRONG) / sizeof(WRONG[0]); i++) {
+        char     text[200];
+        Function wrong = { WRONG[i][0], do_nothing, WRONG[i][1], WRONG[i][2], nullptr, "Help." };
+        snprintf(text, sizeof(text), "a wrong description is refused: %s(%s) %s", WRONG[i][0], WRONG[i][1],
+                 WRONG[i][2]);
+        check(!signature_parse(&MODULE, &wrong, &signature, &error), text, "it is accepted");
+    }
+}
+
+// ---- A module for the tests
+
+static CallStatus test_echo(Call *call) {
+    Text  text = call->arguments[0].text;
+    char *copy = arena_push(&call->app->call, text.length + 1, 1);
+    if (copy == nullptr) {
+        return call_misuse(call, "too long");
+    }
+    memcpy(copy, text.data, text.length);
+    call->result = (Value){ .kind = VALUE_TEXT, .text = { copy, text.length } };
+    return CALL_OK;
+}
+
+static CallStatus test_kinds(Call *call) {
+    static char  text[100];
+    const Value *a = call->arguments;
+    snprintf(text, sizeof(text), "%d %lld %g %s", a[0].boolean, (long long)a[1].integer, a[2].number,
+             a[3].kind == VALUE_NONE ? "none" : "given");
+    call->result = (Value){ .kind = VALUE_TEXT, .text = text_of(text) };
+    return CALL_OK;
+}
+
+static CallStatus test_fail(Call *call) {
+    return call_fail_os(call, "open", ERROR_FILE_NOT_FOUND);
+}
+
+static CallStatus test_block(Call *call) {
+    char *block = malloc(1001);
+    if (block == nullptr) {
+        return call_fail(call, "no_memory", "test", "no memory");
+    }
+    memset(block, 'b', 1000);
+    block[1000]  = 0;
+    call->result = (Value){ .kind = VALUE_BLOCK, .text = { block, 1000 } };
+    return CALL_OK;
+}
+
+static CallStatus test_wrong_result(Call *call) {
+    call->result = (Value){ .kind = VALUE_INTEGER, .integer = 1 };
+    return CALL_OK;
+}
+
+static const Function TEST_FUNCTIONS[] = {
+    { "echo", test_echo, "text: string", "string", nullptr, "." },
+    { "kinds", test_kinds, "a: boolean, b: integer, c: number, d?: string", "string", nullptr, "." },
+    { "fail", test_fail, "", "string | error", nullptr, "." },
+    { "nothing", do_nothing, "", "", nullptr, "." },
+    { "try", do_nothing, "", "error", nullptr, "." },
+    { "maybe", do_nothing, "", "string?", nullptr, "." },
+    { "block", test_block, "", "string | error", nullptr, "." },
+    { "wrong_result", test_wrong_result, "", "string", nullptr, "." },
+    { "granted", do_nothing, "", "", "test.granted", "." },
+    { "denied", do_nothing, "", "", "test.denied", "." },
+};
+static const Module TEST_MODULE = {
+    .name           = "test",
+    .functions      = TEST_FUNCTIONS,
+    .function_count = sizeof(TEST_FUNCTIONS) / sizeof(TEST_FUNCTIONS[0]),
+};
+
+static const HostLimits    LIMITS   = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
+static const char *const   GRANTS[] = { "other", "test.granted" };
+static const Module *const ALL[]    = { &TEST_MODULE, &BUFFER_MODULE, &LOG_MODULE };
+
+typedef struct {
+    App   app;
+    Host *host;
+} Running;
+
+static bool start(Running *running) {
+    Error error   = {};
+    running->host = nullptr;
+    bool ok       = app_open(&running->app, "test", GRANTS, 2) && (running->host = host_create(&LIMITS)) != nullptr &&
+                    bind_modules(running->host, &running->app, ALL, 3, &error);
+    if (!ok) {
+        printf("FAIL  start: %s\n", error.message);
+    }
+    return ok;
+}
+
+static void stop(Running *running) {
+    host_destroy(running->host);
+    app_close(&running->app);
+}
+
+static HostStatus run(Running *running, const char *code) {
+    lua_State *L      = host_state(running->host);
+    HostStatus status = host_load(L, "@test.lua", code, strlen(code));
+    return status == HOST_OK ? bind_call(L, &running->app, "main", 0, 0) : status;
+}
+
+static const struct {
+    const char *name, *code, *error; // nullptr: it must work
+} SCRIPTS[] = {
+    { "text goes both ways, with zeros in it", "assert(test.echo('a\\0b') == 'a\\0b' and test.echo('') == '')",
+      nullptr },
+    { "every kind of argument",
+      "assert(test.kinds(true, 3, 1.5) == '1 3 1.5 none')\n"
+      "assert(test.kinds(false, 3.0, 2, 'x') == '0 3 2 given')\n"
+      "assert(test.kinds(false, -1, 2, nil) == '0 -1 2 none')",
+      nullptr },
+    { "no result is no value", "assert(select('#', test.nothing()) == 0)", nullptr },
+    { "a function that only can fail gives true", "assert(test.try() == true)", nullptr },
+    { "an optional result can be nil", "assert(select('#', test.maybe()) == 1 and test.maybe() == nil)", nullptr },
+    { "a failure gives nil and an error",
+      "local v, e = test.fail() assert(v == nil and e.code == 'not_found' and e.op == 'open' and e.os == 2)\n"
+      "assert(tostring(e):find('^open: .+ %(not_found%)$'), tostring(e))",
+      nullptr },
+    { "a block becomes text", "assert(test.block() == ('b'):rep(1000))", nullptr },
+    { "assert shows the error", "assert(test.fail())", "(not_found)" },
+    { "a wrong result is caught", "test.wrong_result()", "test.lua:1: test.wrong_result returned something else" },
+    { "a capability that was granted", "test.granted()", nullptr },
+    { "a capability that is missing", "test.denied()", "needs the capability 'test.denied'" },
+
+    { "a number is no text", "test.echo(5)", "bad argument #1 to 'echo' (text must be string, got number)" },
+    { "a text is no number", "test.kinds(true, '3', 1)", "#2 to 'kinds' (b must be integer, got string)" },
+    { "a fraction is no integer", "test.kinds(true, 3.5, 1)", "b must be integer, got a number with a fraction" },
+    { "a missing argument", "test.kinds(true)", "b must be integer, got no value" },
+    { "nil is no value", "test.echo(nil)", "text must be string, got nil" },
+    { "too many arguments", "test.echo('a', 'b')", "test.echo takes at most 1 arguments, got 2" },
+    { "even if they are nil", "test.nothing(nil)", "takes at most 0 arguments, got 1" },
+
+    { "buffers of every kind",
+      "for kind, big in pairs { u8 = 255, i16 = -32768, i32 = 2147483647, f32 = 0.5, f64 = 1e300 } do\n"
+      "local b = buffer.new(kind, 3) b:set(3, big) assert(b:get(3) == big and b:get(1) == 0 and b:count() == 3)\n"
+      "b:fill(1) assert(b:get(1) == 1 and b:get(3) == 1) end\n"
+      "assert(math.type(buffer.new('u8', 1):get(1)) == 'integer')",
+      nullptr },
+    { "a buffer gives its bytes",
+      "local b = buffer.new('i16', 2) b:set(1, 258) assert(b:bytes() == '\\2\\1\\0\\0')\n"
+      "assert(buffer.new('f64', 0):bytes() == '')",
+      nullptr },
+    { "buffers copy, also into themselves",
+      "local a, b = buffer.new('u8', 2), buffer.new('u8', 4) a:set(1, 7) a:set(2, 8) b:copy(a, 3) b:copy(a)\n"
+      "assert(b:bytes() == '\\7\\8\\7\\8') b:copy(b) assert(b:bytes() == '\\7\\8\\7\\8') b:copy(buffer.new('u8', 0), "
+      "5)",
+      nullptr },
+    { "index 0", "buffer.new('u8', 3):get(0)", "Buffer:get: index 0 is outside of 1 to 3" },
+    { "an index after the end", "buffer.new('u8', 3):set(4, 0)", "index 4 is outside" },
+    { "the largest index", "buffer.new('u8', 3):get(math.maxinteger)", "is outside" },
+    { "the smallest index", "buffer.new('u8', 3):get(math.mininteger)", "is outside" },
+    { "a value that does not fit", "buffer.new('u8', 3):set(1, 256)", "256 does not fit into u8" },
+    { "not a number does not fit", "buffer.new('i32', 3):fill(0/0)", "does not fit into i32" },
+    { "a copy that is too long", "buffer.new('u8', 3):copy(buffer.new('u8', 3), 2)", "do not fit into 3" },
+    { "a copy far outside", "buffer.new('u8', 3):copy(buffer.new('u8', 0), math.maxinteger)", "do not fit" },
+    { "a copy before the start", "buffer.new('u8', 3):copy(buffer.new('u8', 1), math.mininteger)", "do not fit" },
+    { "a copy of another kind", "buffer.new('u8', 3):copy(buffer.new('i16', 1))", "cannot copy i16 into u8" },
+    { "an unknown kind", "buffer.new('u9', 3)", "kind must be" },
+    { "a negative count", "buffer.new('u8', -1)", "must not be negative" },
+    { "too much memory is an error, not a crash",
+      "for _, n in ipairs { 1 << 40, math.maxinteger } do\n"
+      "local b, e = buffer.new('f64', n) assert(b == nil and e.code == 'no_memory') end",
+      nullptr },
+    { "garbage does not use up the memory of objects", "for i = 1, 100 do assert(buffer.new('u8', 100 << 20)) end",
+      nullptr },
+
+    { "a closed object", "local b = buffer.new('u8', 1) b:close() b:close() b:get(1)",
+      "calling 'get' on bad self (it is closed)" },
+    { "a closed object as an argument", "local a, b = buffer.new('u8', 1), buffer.new('u8', 1) b:close() a:copy(b)",
+      "#1 to 'copy' (it is closed)" },
+    { "<close> closes", "local b do local c <close> = buffer.new('u8', 1) b = c end assert(tostring(b):find('closed'))",
+      nullptr },
+    { "something else as self", "buffer.new('u8', 1).get({}, 1)", "self must be Buffer, got table" },
+    { "a text as self", "buffer.new('u8', 1).get('x', 1)", "self must be Buffer, got string" },
+    { "no self at all", "buffer.new('u8', 1).get()", "self must be Buffer, got no value" },
+    { "close needs an object", "buffer.new('u8', 1).close('x')", "Buffer expected, got string" },
+    { "scripts cannot reach the metatable",
+      "local b = buffer.new('u8', 1) assert(getmetatable(b) == 'Buffer' and not pcall(setmetatable, b, {}))", nullptr },
+    { "log takes odd text", "log.info('two\\nlines \\27[31m') log.warn('') log.error('\\0')", nullptr },
+};
+
+static void check_scripts(void) {
+    Running running;
+    if (!start(&running)) {
+        check(false, "an app starts", "it does not");
+        stop(&running);
+        return;
+    }
+    for (size_t i = 0; i < sizeof(SCRIPTS) / sizeof(SCRIPTS[0]); i++) {
+        HostStatus  status   = run(&running, SCRIPTS[i].code);
+        const char *expected = SCRIPTS[i].error, *error = status == HOST_OK ? "no error" : host_error(running.host);
+        bool ok = expected == nullptr ? status == HOST_OK : status == HOST_ERROR && strstr(error, expected) != nullptr;
+        check(ok, SCRIPTS[i].name, error);
+        if (running.app.call.used != 0) {
+            check(false, "temporary memory is freed", SCRIPTS[i].name);
+        }
+    }
+    bool ok = run(&running, "collectgarbage() collectgarbage()") == HOST_OK;
+    check(ok && running.app.handles.count == 0 && running.app.memory == 0, "garbage closes its objects",
+          "some are left");
+    ok = run(&running, "kept = {} for i = 1, 100 do kept[i] = buffer.new('u8', i) end") == HOST_OK;
+    check(ok && running.app.handles.count == 100, "objects in use stay", "they do not");
+    stop(&running);
+    check(running.app.memory == 0 && running.app.handles.count == 0, "closing an app closes its objects",
+          "some are left");
+}
+
+static size_t g_peak;
+
+static int note_memory(lua_State *L) {
+    size_t memory = host_memory(host_of(L));
+    g_peak        = memory > g_peak ? memory : g_peak;
+    return 0;
+}
+
+static void check_dropped_objects(void) {
+    Running running;
+    bool    ok = start(&running);
+    if (ok) {
+        lua_register(host_state(running.host), "note_memory", note_memory);
+        ok = run(&running, "for i = 1, 400000 do buffer.new('u8', 10) if i % 1000 == 0 then note_memory() end end") ==
+             HOST_OK;
+    }
+    char detail[100];
+    snprintf(detail, sizeof(detail), "%zu KB at most", g_peak / 1024);
+    check(ok && g_peak < 1 << 20, "memory stays low when a script drops 400,000 objects", detail);
+    stop(&running);
+}
+
+// Lua runs out of memory at every possible point of a call
+static void check_low_memory(void) {
+    int  refused = 0, finished = 0;
+    bool ok = true;
+    for (size_t memory = 20 << 10; memory < 60 << 10; memory += 64) {
+        Running running = {};
+        Error   error   = {};
+        ok              = ok && app_open(&running.app, "test", GRANTS, 2);
+        running.host    = host_create(&(HostLimits){ .memory_max = memory, .soft_ms = 10'000, .hard_ms = 20'000 });
+        if (running.host != nullptr && bind_modules(running.host, &running.app, ALL, 3, &error)) {
+            HostStatus status = run(&running, "for i = 1, 50 do local b = buffer.new('u8', 9) b:set(1, 1) b:bytes()\n"
+                                              "test.fail() test.echo(('x'):rep(2000)) test.block() end");
+            ok                = ok && status != HOST_TIMEOUT && running.app.call.used == 0;
+            refused += status != HOST_OK;
+            finished += status == HOST_OK;
+        } else {
+            refused++;
+        }
+        host_destroy(running.host);
+        app_close(&running.app);
+        ok = ok && running.app.memory == 0;
+    }
+    char text[100];
+    snprintf(text, sizeof(text), "little memory: %d times refused, %d times enough", refused, finished);
+    check(ok && refused > 0 && finished > 0, text, "something was left behind");
+}
+
+static void check_bad_modules(void) {
+    static const Function    TWICE[]    = { { "f", do_nothing, "", "", nullptr, "." },
+                                            { "f", do_nothing, "", "", nullptr, "." } };
+    static const Function    WRONG[]    = { { "f", do_nothing, "a: what", "", nullptr, "." } };
+    const Module             bad[]      = { { .name = "bad", .functions = TWICE, .function_count = 2 },
+                                            { .name = "bad", .functions = WRONG, .function_count = 1 } };
+    static const char *const EXPECTED[] = { "bad.f is described twice", "bad.f has a wrong description" };
+    for (size_t i = 0; i < 2; i++) {
+        App   app;
+        Error error = {};
+        Host *host  = host_create(&LIMITS);
+        bool  ok    = app_open(&app, "test", nullptr, 0) &&
+                      !bind_modules(host, &app, (const Module *const[]){ &bad[i] }, 1, &error);
+        check(ok && strcmp(error.message, EXPECTED[i]) == 0, EXPECTED[i], error.message);
+        host_destroy(host);
+        app_close(&app);
+    }
+}
+
+static void check_app_cycles(void) {
+    constexpr int COUNT  = HAS_ASAN ? 500 : 10'000;
+    size_t        before = 0;
+    bool          ok     = true;
+    for (int i = 0; i < COUNT && ok; i++) {
+        Running running;
+        ok = start(&running) && run(&running, "x = buffer.new('u8', 1000) coroutine.wrap(function() y = buffer.new("
+                                              "'f32', 10) coroutine.yield() end)() test.echo('x')") == HOST_OK;
+        stop(&running);
+        before = i == COUNT / 2 ? private_bytes() : before;
+    }
+    long long growth = (long long)private_bytes() - (long long)before;
+    char      detail[100], text[100];
+    snprintf(text, sizeof(text), "%d apps leave nothing behind", COUNT);
+    snprintf(detail, sizeof(detail), "%lld KB more after the second half", growth / 1024);
+    check(ok && (growth < 512 * 1024 || HAS_ASAN), text, detail);
+}
+
+int main(void) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    check_arena();
+    check_handles();
+    check_handles_at_random();
+    check_errors();
+    check_descriptions();
+    check_scripts();
+    check_dropped_objects();
+    check_low_memory();
+    check_bad_modules();
+    check_app_cycles();
+    return test_end();
+}

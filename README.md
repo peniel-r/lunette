@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 0. There is a Lua host with limits on time and memory, a prototype of the GPU canvas, and no runtime yet. This is what a program should look like:
+**Status:** milestone 1. The core exists: limits on time and memory, objects, and checked calls between Lua and C, with the modules in [docs/reference.md](docs/reference.md). It cannot run apps yet, and the GPU canvas is a prototype. This is what a program should look like:
 
 ```lua
 local win = ui.window { title = "Mixer", width = 480, height = 320 }
@@ -21,6 +21,7 @@ Needs Zig 0.17.1. The first build compiles SDL, which takes several minutes.
 ```powershell
 zig build                                    # to zig-out\bin
 zig build test                               # and test-asan, which needs LLVM's Clang
+zig build docs                               # writes docs from the descriptions of the modules
 zig build spike-calls                        # what calls between Lua and C cost
 zig build spike-canvas -- direct3d12         # or vulkan; shows a small window for about 25 seconds
 ```

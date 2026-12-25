@@ -2,27 +2,13 @@
 // process, which the checks start as a process of its own.
 #include "bind/host.h"
 
+#include "test.h"
+
 #include <lauxlib.h>
-#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <windows.h>
 
-#include <psapi.h> // Needs windows.h
-
-#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
-constexpr bool     HAS_ASAN = true;
-constexpr uint32_t SOFT_MS  = 400; // Everything is slower
-#else
-constexpr bool     HAS_ASAN = false;
-constexpr uint32_t SOFT_MS  = 100;
-#endif
-
-static int g_failures;
-
-static void check(bool ok, const char *what, const char *detail) {
-    g_failures += !ok;
-    printf("%s  %s%s%s\n", ok ? "PASS" : "FAIL", what, ok ? "" : ": ", ok ? "" : detail);
-}
+constexpr uint32_t SOFT_MS = HAS_ASAN ? 400 : 100; // Everything is slower with it
 
 static HostStatus run(Host *host, const char *code, int results) {
     lua_State *L      = host_state(host);
@@ -233,22 +219,19 @@ static void check_races(void) {
 }
 
 static void check_leaks(void) {
-    PROCESS_MEMORY_COUNTERS_EX memory  = { .cb = sizeof(memory) };
-    size_t                     before  = 0;
-    DWORD                      handles = 0, handles_after = 0;
+    size_t before  = 0;
+    DWORD  handles = 0, handles_after = 0;
     for (int i = 0; i < 1000; i++) {
         Host *host = host_create(&LIMITS);
         (void)run(host, "t = {} for i = 1, 100 do t[i] = coroutine.wrap(function() end) end", 0);
         host_destroy(host);
         if (i == 499) {
-            GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&memory, sizeof(memory));
             GetProcessHandleCount(GetCurrentProcess(), &handles);
-            before = memory.PrivateUsage;
+            before = private_bytes();
         }
     }
-    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&memory, sizeof(memory));
     GetProcessHandleCount(GetCurrentProcess(), &handles_after);
-    long long growth = (long long)memory.PrivateUsage - (long long)before;
+    long long growth = (long long)private_bytes() - (long long)before;
     char      detail[100];
     snprintf(detail, sizeof(detail), "%lld KB more after 500 hosts, handles %lu to %lu", growth / 1024, handles,
              handles_after);
@@ -256,6 +239,34 @@ static void check_leaks(void) {
     check((growth < 512 * 1024 || HAS_ASAN) && handles_after <= handles, "1,000 hosts leave nothing behind", detail);
 }
 
+// Text that Lua takes over from C has to count, and to come back
+static int give_block(lua_State *L) {
+    size_t length = (size_t)luaL_checkinteger(L, 1);
+    char  *block  = malloc(length + 1);
+    if (block == nullptr) {
+        return luaL_error(L, "no memory for the test");
+    }
+    memset(block, 'x', length);
+    block[length] = 0;
+    host_push_block(L, block, length);
+    return 1;
+}
+
+static void check_blocks(void) {
+    Host *host = host_create(&(HostLimits){ .memory_max = 16 << 20, .soft_ms = 10'000, .hard_ms = 20'000 });
+    lua_register(host_state(host), "give_block", give_block);
+    size_t before = host_memory(host);
+    bool ok = run(host, "kept = give_block(5 << 20) assert(#kept == 5 << 20 and give_block(3) == 'xxx')", 0) == HOST_OK;
+    check(ok && host_memory(host) >= before + (5 << 20), "text without a copy counts towards the cap",
+          host_error(host));
+    check(run(host, "local t = {} for i = 1, 5 do t[i] = give_block(5 << 20) end", 0) != HOST_OK,
+          "too much of it is refused", "it is not");
+    check(run(host, "for i = 1, 200 do local s = give_block(5 << 20) end", 0) == HOST_OK, "garbage of it is collected",
+          host_error(host));
+    ok = run(host, "kept = nil collectgarbage()", 0) == HOST_OK;
+    check(ok && host_memory(host) < before + (1 << 20), "it stops to count when it is gone", host_error(host));
+    host_destroy(host);
+}
 static const Case HANGS[] = {
     { "finalizer", "setmetatable({}, { __gc = function() while true do end end }) collectgarbage()", HOST_OK, "main" },
     { "pattern", "(('a'):rep(200000)):find(('a-'):rep(8) .. 'b')", HOST_OK, "main" },
@@ -320,8 +331,8 @@ int main(int argc, char **argv) {
     check_nesting();
     check_recovery();
     check_races();
+    check_blocks();
     check_leaks();
     check_hangs();
-    printf("%s\n", g_failures == 0 ? "OK" : "FAILED");
-    return g_failures != 0;
+    return test_end();
 }

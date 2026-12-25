@@ -14,14 +14,17 @@ Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 
 ## 1 Kernel
 
-- [ ] `base`: arenas that report failure, text views, errors, log
-- [ ] Handles with owner and generation
+- [x] `base`: arenas that report failure, text views, errors
+- [x] Handles with owner and generation
 - [ ] Scheduler for coroutines, `async`
-- [ ] Descriptors, which produce checks, reference and editor types
-- [ ] Capabilities from `app.toml`, checked from the first module on
-- [ ] Count text that Lua got without a copy towards the memory cap
-- [ ] `lunette run`, `check` and `doc`
-- [ ] Modules `log`, `time` and `buffer`
+- [x] Descriptors, which produce checks, reference and editor types
+- [x] Capabilities, checked on every call
+- [ ] Capabilities from `app.toml`, with the TOML parser of termica
+- [x] Count text that Lua got without a copy towards the memory cap
+- [x] `lunette doc`
+- [ ] `lunette run` and `check`
+- [x] Modules `log` and `buffer`
+- [ ] Module `time`, which needs the scheduler
 
 Done when no hostile script can hang or crash it, and opening and closing an app 10,000 times does not add memory.
 
