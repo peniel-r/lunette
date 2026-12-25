@@ -15,13 +15,17 @@ static CallStatus do_nothing(Call *) {
 }
 
 static const Function FUNCTIONS[] = {
-    { "play", do_nothing, "", "", "audio.play", "." },
-    { "stop", do_nothing, "", "", "audio.play", "." },
-    { "record", do_nothing, "", "", "audio.record", "." },
+    { "play", do_nothing, "", "", "audio.play", "." },     { "stop", do_nothing, "", "", "audio.play", "." },
+    { "record", do_nothing, "", "", "audio.record", "." }, { "find", do_nothing, "", "", "audio.find", "." },
     { "free", do_nothing, "", "", nullptr, "." },
 };
+static bool check_place(Text value, Error *error) {
+    return text_starts_with(value, "place") || error_set(error, "invalid", "check", "'%s' is no place", value.data);
+}
+static const Scope  SCOPES[]    = { { "audio.find", check_place, "places" }, {} };
 static const Module TEST_MODULE = {
     .name           = "test",
+    .scopes         = SCOPES,
     .functions      = FUNCTIONS,
     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
 };
@@ -42,7 +46,16 @@ static void check_manifests(void) {
         { "name = 'a'\n[capabilities]\naudio.play = true\naudio.record = true", "a audio.play audio.record" },
         { "name = 'a'\n[capabilities]\naudio.play = false\n'audio.record' = true", "a audio.record" },
         { "name = 'a'\n[capabilities.audio]\nplay = true", "a audio.play" },
-        { "name = 'a'\n[capabilities]\naudio.play = true\n'audio.play' = true", "a audio.play" },
+        { "name = 'a'\n[capabilities]\naudio.play = true\n'audio.play' = true", "(line 4) audio.play is there twice" },
+        { "name = 'a'\n[capabilities]\naudio.find = true", "a audio.find" },
+        { "name = 'a'\n[capabilities]\naudio.find = false", "a" },
+        { "name = 'a'\n[capabilities]\naudio.find = ['place 1', 'place é']", "a audio.find(place 1,place é)" },
+        { "name = 'a'\n[capabilities]\naudio.find = []", "a audio.find()" },
+        { "name = 'a'\n[capabilities]\naudio.find = ['place 1',\n'plcae']", "audio.find: 'plcae' is no place" },
+        { "name = 'a'\n[capabilities]\naudio.find = ['']", "(line 3) audio.find must have a list of texts" },
+        { "name = 'a'\n[capabilities]\naudio.find = [1]", "audio.find must have a list of texts" },
+        { "name = 'a'\n[capabilities]\naudio.find = [\"place\\u0000\"]", "audio.find must have a list of texts" },
+        { "name = 'a'\n[capabilities]\naudio.find = 'place'", "audio.find must be a list, true or false" },
         { "", "it needs a name" },
         { "[capabilities]", "it needs a name" },
         { "name = 3", "(line 1) name must be" },
@@ -76,9 +89,13 @@ static void check_manifests(void) {
         char    text[300] = "";
         bool    ok        = read_manifest(&arena, &package, CASES[i].text, strlen(CASES[i].text), &error);
         snprintf(text, sizeof(text), "%s", ok ? package.name : error.message);
-        for (size_t j = 0; j < package.capability_count && ok; j++) {
-            size_t used = strlen(text);
-            snprintf(text + used, sizeof(text) - used, " %s", package.capabilities[j]);
+        for (size_t j = 0; j < package.grant_count && ok; j++) {
+            const Grant *grant = &package.grants[j];
+            strcat(strcat(text, " "), grant->capability);
+            for (size_t k = 0; k < grant->count; k++) {
+                strcat(strcat(text, k == 0 ? "(" : ","), grant->values[k].data);
+            }
+            strcat(text, grant->is_all ? "" : grant->count == 0 ? "()" : ")");
         }
         bool same = ok ? strcmp(text, CASES[i].expected) == 0
                        : error.code != nullptr && strstr(text, CASES[i].expected) != nullptr;
@@ -99,6 +116,7 @@ static uint32_t next_random(uint32_t below) {
 
 static void check_damaged_manifests(void) {
     static const char GOOD[] = "# An app\nname = \"mixer\"\n[capabilities]\naudio.play = true\n'audio.record' = false\n"
+                               "audio.find = ['place', 'place 2']\n"
                                "[capabilities.test]\nx = { a = [1, 2.5, \"\\u00e9\"], b = 1979-05-27T07:32:00Z }\n";
     static const char PARTS[] = "[]{}=.,\"'\\\n#u0a-:";
     constexpr int     COUNT   = 50'000;
@@ -119,7 +137,7 @@ static void check_damaged_manifests(void) {
             Error   error = {};
             bool    good  = read_manifest(&arena, &package, text, length, &error);
             accepted += good;
-            ok = good ? package.name != nullptr && package.capability_count <= 2
+            ok = good ? package.name != nullptr && package.grant_count <= 3
                       : error.code != nullptr && error.message[0] != 0;
         }
         free(text);
@@ -214,6 +232,9 @@ static void check_files(void) {
 
     ok = open_package(&arena, &package, "files", &error);
     check(ok && strcmp(package.name, "files") == 0, "it is read, also with a byte order mark", error.message);
+    check(ok && package.folder[1] == ':' && strchr(package.folder, '/') == nullptr &&
+              strcmp(package.folder + strlen(package.folder) - 6, "\\files") == 0,
+          "its full path is known", ok ? package.folder : "");
     char paths[300] = "";
     for (size_t i = 0; i < package.source_count; i++) {
         strcat(strcat(paths, package.sources[i].path), " ");

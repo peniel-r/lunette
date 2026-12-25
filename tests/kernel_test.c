@@ -148,7 +148,13 @@ static CallStatus do_nothing(Call *) {
 
 static void check_descriptions(void) {
     static const ObjectType *const TYPES[]    = { &NUMBER, nullptr };
-    static const Module            MODULE     = { .name = "test", .types = TYPES };
+    static const RecordType        RECORDS[]  = { { "Item", "name: string, inside?: Item[]", "." },
+                                                  { "Bad", "name: text", "." },
+                                                  { "Empty", "", "." },
+                                                  { "End", "name: string,", "." },
+                                                  { "Late", "run: function", "." },
+                                                  {} };
+    static const Module            MODULE     = { .name = "test", .types = TYPES, .records = RECORDS };
     static const char *const       RIGHT[][3] = {
         { "f", "", "" },
         { "f", "a: string", "string" },
@@ -156,6 +162,8 @@ static void check_descriptions(void) {
         { "f", "a: boolean, b: number", "error" },
         { "f", "", "later" },
         { "f", "", " later  Number? | error" },
+        { "f", "a: string[], b?: Item[]", "integer{}? | error" },
+        { "f", "a: Item, b: Number[]", "Item" },
     };
     static const char *const WRONG[][3] = {
         { "", "", "" },
@@ -188,30 +196,47 @@ static void check_descriptions(void) {
         { "f", "...: any, a: string", "" },
         { "f", "...: any", "" }, // Lua values, although the function belongs to a module
         { "f", "a: function", "" },
+        { "f", "a: any[]", "" },
+        { "f", "a: string[][]", "" },
+        { "f", "a: []", "" },
+        { "f", "a: Bad", "" },
+        { "f", "a: Empty", "" },
+        { "f", "a: End", "" },
+        { "f", "a: Late", "" },
+        { "f", "", "Bad[]" },
         { "f", "", "any" },
     };
     Signature signature;
     Error     error;
+    Arena     arena;
+    if (!arena_create(&arena, 1 << 20)) {
+        check(false, "descriptions", "no memory");
+        return;
+    }
+    Records records = { .arena = &arena };
     for (size_t i = 0; i < sizeof(RIGHT) / sizeof(RIGHT[0]); i++) {
         Function function = { RIGHT[i][0], do_nothing, RIGHT[i][1], RIGHT[i][2], nullptr, "Help." };
-        if (!signature_parse(&MODULE, &function, &signature, &error)) {
+        if (!signature_parse(&MODULE, &function, &records, &signature, &error)) {
             check(false, "a right description is accepted", RIGHT[i][1]);
         }
     }
     Function function = { "Number:f", do_nothing, " a : integer , b? : Number ", "Number? | error", nullptr, "Help." };
-    bool ok = signature_parse(&MODULE, &function, &signature, &error) && signature.count == 3 && signature.is_method &&
-              text_equals(signature.name, "f") && text_equals(signature.parameters[1].name, "a") &&
-              signature.parameters[1].kind == VALUE_INTEGER && text_equals(signature.parameters[2].name, "b") &&
-              signature.parameters[2].optional && signature.parameters[2].type == &NUMBER && signature.can_fail &&
-              signature.result.optional && signature.result.type == &NUMBER;
+    bool     ok = signature_parse(&MODULE, &function, &records, &signature, &error) && signature.count == 3 &&
+                  signature.is_method && text_equals(signature.name, "f") &&
+                  text_equals(signature.parameters[1].name, "a") && signature.parameters[1].kind == VALUE_INTEGER &&
+                  text_equals(signature.parameters[2].name, "b") && signature.parameters[2].optional &&
+                  signature.parameters[2].type == &NUMBER && signature.can_fail && signature.result.optional &&
+                  signature.result.type == &NUMBER;
     check(ok, "a description is understood", "it is not");
     for (size_t i = 0; i < sizeof(WRONG) / sizeof(WRONG[0]); i++) {
         char     text[200];
         Function wrong = { WRONG[i][0], do_nothing, WRONG[i][1], WRONG[i][2], nullptr, "Help." };
         snprintf(text, sizeof(text), "a wrong description is refused: %s(%s) %s", WRONG[i][0], WRONG[i][1],
                  WRONG[i][2]);
-        check(!signature_parse(&MODULE, &wrong, &signature, &error), text, "it is accepted");
+        records.first = nullptr; // Parsed only once, so a wrong one would count as known
+        check(!signature_parse(&MODULE, &wrong, &records, &signature, &error), text, "it is accepted");
     }
+    arena_destroy(&arena);
 }
 
 // ---- A module for the tests
@@ -241,22 +266,82 @@ static CallStatus test_fail(Call *call) {
 }
 
 static CallStatus test_block(Call *call) {
-    char *block = malloc(1001);
+    static char *block; // Nobody owns it if Lua cannot take it, so the next call uses it again
+    block = block != nullptr ? block : malloc(1001);
     if (block == nullptr) {
         return call_fail(call, "no_memory", "test", "no memory");
     }
     memset(block, 'b', 1000);
     block[1000]  = 0;
-    call->result = (Value){ .kind = VALUE_BLOCK, .text = { block, 1000 } };
+    call->result = (Value){ .kind = VALUE_BLOCK, .block = { &block, 1000 } };
     return CALL_OK;
 }
+
+// Gives its argument back, whatever it is
+static CallStatus test_same(Call *call) {
+    call->result = call->arguments[0];
+    return CALL_OK;
+}
+
+// A list of records, one with a field of another kind than described
+static CallStatus test_records(Call *call) {
+    Value *items  = arena_push(&call->app->call, 2 * sizeof(Value), alignof(Value));
+    Value *fields = arena_push(&call->app->call, 10 * sizeof(Value), alignof(Value));
+    if (items == nullptr || fields == nullptr) {
+        return call_misuse(call, "too much");
+    }
+    fields[0]    = value_text(text_of("first"));
+    fields[5]    = call->arguments[0].boolean ? value_integer(5) : value_text(text_of("second"));
+    fields[6]    = value_integer(7);
+    items[0]     = value_list(VALUE_RECORD, fields, 5);
+    items[1]     = value_list(VALUE_RECORD, fields + 5, 5);
+    call->result = value_list(VALUE_LIST, items, 2);
+    return CALL_OK;
+}
+
+typedef struct {
+    App *app;
+} Tool;
 
 static CallStatus test_wrong_result(Call *call) {
     call->result = (Value){ .kind = VALUE_INTEGER, .integer = 1 };
     return CALL_OK;
 }
 
+static const RecordType TEST_RECORDS[] = {
+    { "Thing", "name: string, size?: integer, tags?: string[], inside?: Thing[], notes?: number{}", "." },
+    { "Holder", "buffer: Tool", "." },
+    {},
+};
+static void destroy_tool(void *object) {
+    app_free(((Tool *)object)->app, object, sizeof(Tool));
+}
+static const ObjectType        TOOL         = { "Tool", destroy_tool };
+static const ObjectType *const TEST_TYPES[] = { &TOOL, nullptr };
+
+static CallStatus test_tool(Call *call) {
+    Tool *tool = app_allocate(call->app, sizeof(*tool));
+    if (tool == nullptr) {
+        return call_misuse(call, "no memory");
+    }
+    tool->app = call->app;
+    return call_return_object(call, &TOOL, tool);
+}
+
+static CallStatus test_holds(Call *call) {
+    const Value *field = &call->arguments[0].list.items[0];
+    call->result       = value_boolean(((Tool *)field->object)->app == call->app);
+    return CALL_OK;
+}
+
 static const Function TEST_FUNCTIONS[] = {
+    { "thing", test_same, "thing: Thing", "Thing", nullptr, "." },
+    { "things", test_same, "things: Thing[]", "Thing[]", nullptr, "." },
+    { "texts", test_same, "texts: string[]", "string[]", nullptr, "." },
+    { "map", test_same, "map: string{}", "string{}", nullptr, "." },
+    { "records", test_records, "wrong: boolean", "Thing[]", nullptr, "." },
+    { "tool", test_tool, "", "Tool", nullptr, "." },
+    { "holds", test_holds, "holder: Holder", "boolean", nullptr, "." },
     { "echo", test_echo, "text: string", "string", nullptr, "." },
     { "kinds", test_kinds, "a: boolean, b: integer, c: number, d?: string", "string", nullptr, "." },
     { "fail", test_fail, "", "string | error", nullptr, "." },
@@ -270,15 +355,18 @@ static const Function TEST_FUNCTIONS[] = {
 };
 static const Module TEST_MODULE = {
     .name           = "test",
+    .types          = TEST_TYPES,
+    .records        = TEST_RECORDS,
     .functions      = TEST_FUNCTIONS,
     .function_count = sizeof(TEST_FUNCTIONS) / sizeof(TEST_FUNCTIONS[0]),
 };
 
-static const HostLimits    LIMITS   = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
-static const char *const   GRANTS[] = { "other", "test.granted" };
-static const Package       PACKAGE  = { .name = "test", .capabilities = GRANTS, .capability_count = 2 };
-static const Package       NOTHING  = { .name = "test" };
-static const Module *const ALL[]    = { &TEST_MODULE, &BUFFER_MODULE, &LOG_MODULE };
+static const HostLimits    LIMITS    = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
+static const Grant         GRANTS[]  = { { .capability = "other" }, { .capability = "test.granted", .is_all = true } };
+static const Package       PACKAGE   = { .name = "test", .grants = GRANTS, .grant_count = 2 };
+static const Package       NOTHING   = { .name = "test" };
+static const Module *const ALL[]     = { &TEST_MODULE, &BUFFER_MODULE, &LOG_MODULE, &JSON_MODULE };
+constexpr size_t           ALL_COUNT = sizeof(ALL) / sizeof(ALL[0]);
 
 typedef struct {
     App       app;
@@ -291,7 +379,7 @@ static bool start(Running *running) {
     running->host = nullptr;
     bool ok       = app_open(&running->app, &PACKAGE) && (running->host = host_create(&LIMITS)) != nullptr;
     scheduler_open(&running->scheduler, running->host, &running->app);
-    ok = ok && bind_modules(&running->scheduler, ALL, 3, &error);
+    ok = ok && bind_modules(&running->scheduler, ALL, ALL_COUNT, &error);
     if (!ok) {
         printf("FAIL  start: %s\n", error.message);
     }
@@ -329,6 +417,87 @@ static const struct {
     { "a block becomes text", "assert(test.block() == ('b'):rep(1000))", nullptr },
     { "assert shows the error", "assert(test.fail())", "(not_found)" },
     { "a wrong result is caught", "test.wrong_result()", "test.lua:1: test.wrong_result returned something else" },
+    { "records go both ways",
+      "local t = test.thing { name = 'a', size = 3, tags = { 'x', 'y' }, notes = { b = 1.5, c = 2 },\n"
+      "inside = { { name = 'b', inside = {} }, { name = 'c' } } }\n"
+      "assert(t.name == 'a' and t.size == 3 and #t.tags == 2 and t.tags[2] == 'y' and t.notes.b == 1.5)\n"
+      "assert(#t.inside == 2 and t.inside[1].name == 'b' and #t.inside[1].inside == 0 and t.inside[2].size == nil)",
+      nullptr },
+    { "lists and maps go both ways",
+      "assert(#test.texts {} == 0 and test.texts({ 'a', 'b' })[2] == 'b')\n"
+      "local m = test.map { a = 'x', ['b\\0'] = '' } assert(m.a == 'x' and m['b\\0'] == '' and next(test.map {}) == "
+      "nil)",
+      nullptr },
+    { "records as a result", "local r = test.records(false) assert(#r == 2 and r[2].size == 7 and r[1].size == nil)",
+      nullptr },
+    { "a field that is not what its description says", "test.records(true)", "a field returned something else" },
+    { "a field that does not exist", "test.thing { name = 'a', sise = 3 }",
+      "bad argument #1 to 'thing' (thing has no field 'sise')" },
+    { "a field with a number as its key", "test.thing { name = 'a', 3 }", "thing has no field 'number'" },
+    { "a missing field", "test.thing { size = 3 }", "thing.name must be string, got nil" },
+    { "a wrong field", "test.thing { name = 'a', size = 1.5 }",
+      "thing.size must be integer, got a number with a fraction" },
+    { "a wrong field deep inside",
+      "test.things { { name = 'a' }, { name = 'b', inside = { { name = 'c', tags = { 'd', 4 } } } } }",
+      "things[2].inside[1].tags[2] must be string, got number" },
+    { "a wrong value in a map", "test.thing { name = 'a', notes = { b = 'c' } }", "thing.notes.b must be number" },
+    { "a number as a key of a map", "test.map { 'a' }", "map must have texts as keys" },
+    { "no table at all", "test.thing(3)", "thing must be Thing, got number" },
+    { "no list at all", "test.texts('a')", "texts must be string[], got string" },
+    { "a list with a gap", "test.texts { 'a', nil, 'c' }", "bad argument #1 to 'texts' (texts" },
+    { "a list with other keys", "test.texts { 'a', b = 'c' }", "texts must be a list, without other keys" },
+    { "a table that contains itself", "local t = { name = 'a' } t.inside = { t } test.thing(t)",
+      "too many tables in each other" },
+    { "metamethods play no part",
+      "assert(not pcall(test.thing, setmetatable({}, { __index = function() return 'a' end })))", nullptr },
+    { "an object in a record", "assert(test.holds { buffer = test.tool() })", nullptr },
+    { "a closed object in a record", "local t = test.tool() t:close() test.holds { buffer = t }",
+      "holder.buffer must be Tool, got Tool" },
+    { "an object of another kind in a record", "test.holds { buffer = buffer.new('u8', 1) }",
+      "holder.buffer must be Tool, got Buffer" },
+    { "a finalizer cannot close what was read already",
+      "for i = 1, 3000 do local t = test.tool() setmetatable({}, { __gc = function() t:close() end })\n"
+      "test.holds { buffer = test.tool() } end",
+      nullptr },
+
+    { "JSON is read",
+      "local v = assert(json.parse(' {\"a\" : [1, -2.5e1, true, false, \"x\"], \"b\": {}, \"c\": null} '))\n"
+      "assert(#v.a == 5 and v.a[1] == 1 and math.type(v.a[1]) == 'integer' and v.a[2] == -25.0 and v.a[3] == true)\n"
+      "assert(v.a[4] == false and v.a[5] == 'x' and next(v.b) == nil and v.c == nil)\n"
+      "assert(json.parse('9223372036854775807') == math.maxinteger and json.parse('9223372036854775808') == 2^63)\n"
+      "assert(json.parse('null') == nil and json.parse('0') == 0 and json.parse('\"\"') == '')",
+      nullptr },
+    { "escapes in JSON",
+      "assert(json.parse([[\"a\\n\\t\\\"\\\\\\/\\u00e9\\u20AC\\ud83d\\ude00\"]]) == 'a\\n\\t\"\\\\/é€😀')\n"
+      "assert(json.parse([[\"\\ud83d!\\ude00\\u0000\"]]) == '\\u{FFFD}!\\u{FFFD}\\0')",
+      nullptr },
+    { "broken JSON is an error",
+      "for _, text in ipairs { '', ' ', '{', '[', '[1', '[1,', '[1,]', '{\"a\"', '{\"a\":', '{\"a\":1', '{\"a\":1,}',\n"
+      "'{a:1}', '\"', '\"a', '\"\\\\', '\"\\\\x\"', '\"\\\\u12\"', '\"a\\nb\"', '01', '1.', '.5', '-', '+1', '1e', "
+      "'0x10',\n"
+      "'tru', 'nul', 'NaN', 'Infinity', '1 2', '[1 2]', '{\"a\" 1}', '[}', '\\0', ('['):rep(65) .. (']'):rep(65) } do\n"
+      "local v, e = json.parse(text) assert(v == nil and e.code == 'invalid' and e.op == 'parse', text) end\n"
+      "assert(json.parse(('['):rep(64) .. (']'):rep(64)))\n"
+      "assert(select(2, json.parse('[1,\\n2,\\n x]')).message == '(line 3) a value was expected')",
+      nullptr },
+    { "JSON is written",
+      "assert(json.write({ b = { 1, 2.5, 'x' }, a = true, c = {} }) == '{\"a\":true,\"b\":[1,2.5,\"x\"],\"c\":{}}')\n"
+      "assert(json.write(nil) == 'null' and json.write(1e300) == '1e+300' and json.write(0.1) == '0.1')\n"
+      "assert(json.write('a\"\\\\\\n\\1é') == [[\"a\\\"\\\\\\n\\u0001é\"]])",
+      nullptr },
+    { "JSON survives a round trip",
+      "local t = {} for i = 1, 3000 do t['key ' .. i .. ('x'):rep(i % 60)] = { i, i / 7, tostring(i), i % 2 == 0 } "
+      "end\n"
+      "local text = json.write(t) local back = json.parse(text) assert(json.write(back) == text)\n"
+      "for k, v in pairs(t) do for i = 1, 4 do assert(back[k][i] == v[i]) end end",
+      nullptr },
+    { "JSON cannot hold a function", "json.write { a = print }", "JSON has no way to write a function" },
+    { "JSON cannot hold what is no number", "json.write(0/0)", "JSON has no way to write" },
+    { "JSON cannot hold mixed tables", "json.write { 1, a = 2 }", "a table must be a list or have only texts" },
+    { "JSON cannot hold gaps", "json.write { 1, nil, 3, nil, 5 }", "a table must be a list or have only texts" },
+    { "JSON of a table that contains itself", "local t = {} t.t = t json.write(t)", "one that contains itself" },
+    { "a mistake does not stop the collector",
+      "for i = 1, 100 do pcall(json.write, print) end assert(collectgarbage('isrunning'))", nullptr },
     { "a capability that was granted", "test.granted()", nullptr },
     { "a capability that is missing", "test.denied()", "needs the capability 'test.denied'" },
 
@@ -441,15 +610,17 @@ static void check_dropped_objects(void) {
 static void check_low_memory(void) {
     int  refused = 0, finished = 0;
     bool ok = true;
-    for (size_t memory = 20 << 10; memory < 60 << 10; memory += 64) {
+    for (size_t memory = 20 << 10; memory < 80 << 10; memory += 64) {
         Running running = {};
         Error   error   = {};
         ok              = ok && app_open(&running.app, &PACKAGE);
         running.host    = host_create(&(HostLimits){ .memory_max = memory, .soft_ms = 10'000, .hard_ms = 20'000 });
         scheduler_open(&running.scheduler, running.host, &running.app);
-        if (running.host != nullptr && bind_modules(&running.scheduler, ALL, 3, &error)) {
+        if (running.host != nullptr && bind_modules(&running.scheduler, ALL, ALL_COUNT, &error)) {
             HostStatus status = run(&running, "for i = 1, 50 do local b = buffer.new('u8', 9) b:set(1, 1) b:bytes()\n"
-                                              "test.fail() test.echo(('x'):rep(2000)) test.block() end");
+                                              "test.fail() test.echo(('x'):rep(2000)) test.block()\n"
+                                              "test.things { { name = 'a', tags = { 'b' } } } test.records(false)\n"
+                                              "json.write(json.parse('[1, {\"a\": \"\\\\n\"}]')) end");
             ok                = ok && status != HOST_TIMEOUT && running.app.call.used == 0;
             refused += status != HOST_OK;
             finished += status == HOST_OK;

@@ -46,6 +46,88 @@ Writes all numbers of another buffer of the same kind, starting at an index.
 
 Copies the memory of the buffer into a string.
 
+## clipboard
+
+What the user has copied.
+
+### `clipboard.read()` → `string?`, or `nil` and an error
+
+Gives the text in the clipboard, or `nil` if there is something else in it. Waits. Needs `clipboard.read`.
+
+### `clipboard.write(text: string)` → `true`, or `nil` and an error
+
+Puts text into the clipboard. Waits. Needs `clipboard.write`.
+
+## fs
+
+Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`.
+
+`fs.read` in app.toml is a list of folders whose files the app may read, or `true` for all.
+
+`fs.write` in app.toml is a list of folders whose files the app may write, move and delete, or `true` for all.
+
+### `fs.read(path: string)` → `string`, or `nil` and an error
+
+Reads a whole file, up to 64 MB. `fs.read` in app.toml has to list its folder. Waits.
+
+### `fs.write(path: string, text: string)` → `true`, or `nil` and an error
+
+Writes a whole file. It takes the place of an old one at once, so nobody ever sees half of it. `fs.write` in app.toml has to list its folder. Waits.
+
+### `fs.append(path: string, text: string)` → `true`, or `nil` and an error
+
+Writes at the end of a file, and creates it if there is none. Needs `fs.write`. Waits.
+
+### `fs.list(folder: string)` → `FileInfo[]`, or `nil` and an error
+
+Says what is in a folder, sorted by name. Needs `fs.read`. Waits.
+
+### `fs.info(path: string)` → `FileInfo`, or `nil` and an error
+
+Tells about a file or folder. Without one, the error has the code `not_found`. Needs `fs.read`. Waits.
+
+### `fs.create_folder(path: string)` → `true`, or `nil` and an error
+
+Creates a folder and those above it. It is no error if there is one already. Needs `fs.write`. Waits.
+
+### `fs.remove(path: string)` → `true`, or `nil` and an error
+
+Deletes a file, a link or an empty folder for good, not into the recycle bin. Needs `fs.write`. Waits.
+
+### `fs.move(from: string, to: string)` → `true`, or `nil` and an error
+
+Moves or renames a file or folder. It is an error if there is something already. Needs `fs.write` for both. Waits.
+
+### `fs.copy(from: string, to: string)` → `true`, or `nil` and an error
+
+Copies a file. It is an error if there is something already. Needs `fs.read` and `fs.write`. Waits.
+
+### `fs.path(path: string)` → `string`, or `nil` and an error
+
+Gives the full path of Windows for `documents/notes.txt`, for other programs.
+
+### FileInfo
+
+A file or folder. `modified` is in seconds since 1970, as `time.unix`.
+
+- `name: string`
+- `size: integer`
+- `modified: number`
+- `is_folder: boolean`
+- `is_link: boolean`
+
+## json
+
+The text format of web services and of many programs.
+
+### `json.parse(text: string)` → `any`, or `nil` and an error
+
+Turns JSON into values of Lua. `null` becomes `nil`, so it is missing in a table.
+
+### `json.write(value?: any)` → `string`
+
+Turns a value into JSON on one line, with the keys sorted. A table is a list or has texts as keys; an empty one becomes `{}`.
+
 ## log
 
 Messages for the developer, on standard error.
@@ -61,6 +143,195 @@ Logs something that is probably wrong.
 ### `log.error(message: string)`
 
 Logs something that failed.
+
+## net
+
+The web.
+
+`net.http` in app.toml is a list of hosts, such as `api.example.com`, `*.example.com` for all below it, `example.com:8443`, or `http://localhost:8080` for one without encryption, or `true` for all.
+
+### `net.fetch(url: string, options?: FetchOptions)` → `Response`, or `nil` and an error
+
+Asks a web server. `net.http` in app.toml has to list its host. An answer such as 404 is no error: see `ok`. Redirects are followed if their hosts are listed too. Waits.
+
+### FetchOptions
+
+`method` is GET unless you set it. `timeout` is for everything together, 30 seconds unless you set it.
+
+- `method?: string`
+- `headers?: string{}`
+- `body?: string`
+- `timeout?: number`
+
+### Response
+
+`ok` is true for a status from 200 to 299. `url` is where the answer came from in the end. The names of `headers` are in lower case. `body` can have up to 64 MB.
+
+- `status: integer`
+- `ok: boolean`
+- `url: string`
+- `headers: string{}`
+- `body: string`
+
+## notification
+
+Messages that appear in the corner of the screen and stay in the notification center.
+
+### `notification.show(title: string, text?: string)` → `true`, or `nil` and an error
+
+Shows a notification of Windows. The first one also enters the app in `HKCU\Software\Classes\AppUserModelId` of the registry, or Windows would not show it. Waits. Needs `notification.show`.
+
+## pipe
+
+Talks to other programs on this PC, such as WMStack, brim and termica.
+
+`pipe.connect` in app.toml is a list of names of pipes, such as `wmstack`, or `termica-*` for all that begin like this, or `true` for all.
+
+### `pipe.connect(name: string)` → `Pipe`, or `nil` and an error
+
+Connects to a program that listens at a named pipe. `pipe.connect` in app.toml has to list it. For `wmstack` it also finds `wmstack-1`, where 1 is the number of the session of this user. Waits.
+
+### `Pipe:write(text: string, timeout?: number)` → `true`, or `nil` and an error
+
+Sends text as it is. Most programs expect a line break at its end. Waits.
+
+### `Pipe:read_line(timeout?: number)` → `string`, or `nil` and an error
+
+Waits for a whole line and gives it without its line break. When the other program has gone, the error has the code `closed`. After `timeout` nothing is lost: the next call goes on. Waits.
+
+## power
+
+Battery, sleep and shutting down.
+
+### `power.status()` → `PowerStatus`
+
+Tells about the battery and the power supply.
+
+### `power.keep_awake(reason: string, display?: boolean)` → `Awake`, or `nil` and an error
+
+Keeps the PC from going to sleep until the result is closed, and with `display` also the screen on. `powercfg /requests` shows the reason. Needs `power.keep_awake`.
+
+### `power.lock()` → `true`, or `nil` and an error
+
+Locks the PC. Waits. Needs `power.control`.
+
+### `power.sleep()` → `true`, or `nil` and an error
+
+Puts the PC to sleep. Goes on when it has woken up. Waits. Needs `power.control`.
+
+### `power.sign_out()` → `true`, or `nil` and an error
+
+Signs the user out. Programs can ask to save first, here and with the next two. Waits. Needs `power.control`.
+
+### `power.restart()` → `true`, or `nil` and an error
+
+Restarts the PC. Waits. Needs `power.control`.
+
+### `power.shut_down()` → `true`, or `nil` and an error
+
+Shuts the PC down. Waits. Needs `power.control`.
+
+### PowerStatus
+
+`saver` is true while Windows saves energy. Without a battery the last three are missing. `seconds` is how long it will last, if Windows knows.
+
+- `plugged_in: boolean`
+- `saver: boolean`
+- `charging?: boolean`
+- `percent?: integer`
+- `seconds?: integer`
+
+## process
+
+Other programs.
+
+`process.run` in app.toml is a list of programs, by a name such as `git` that is found in the folders of PATH, or by a full path, or `true` for all.
+
+### `process.run(program: string, arguments?: string[], options?: RunOptions)` → `RunResult`, or `nil` and an error
+
+Runs a program without a window until it ends. If the task is closed, the program ends too. `process.run` in app.toml has to list it. Quotes are not needed: each argument arrives as it is. Waits.
+
+### `process.start(program: string, arguments?: string[], folder?: string)` → `integer`, or `nil` and an error
+
+Starts a program that goes on by itself, and gives its process id. Needs `process.run`. Waits.
+
+### `process.open(url: string)` → `true`, or `nil` and an error
+
+Opens a website or a new mail in the program that the user has chosen for it. Waits. Needs `process.open`.
+
+### `process.list()` → `ProcessInfo[]`, or `nil` and an error
+
+Says which programs are running. Waits. Needs `process.list`.
+
+### `process.stop(id: integer)` → `true`, or `nil` and an error
+
+Ends a program at once. It cannot save anything. Waits. Needs `process.stop`.
+
+### RunOptions
+
+`folder` is where the program runs, `input` is what it reads, and `timeout` ends it after so many seconds.
+
+- `folder?: string`
+- `input?: string`
+- `timeout?: number`
+
+### RunResult
+
+`code` is 0 if all went well, for most programs. `output` can have up to 64 MB. Of what the program wrote to standard error, `errors` has the first 64 KB.
+
+- `code: integer`
+- `output: string`
+- `errors: string`
+
+### ProcessInfo
+
+A program that is running.
+
+- `id: integer`
+- `name: string`
+- `parent: integer`
+
+## system
+
+The PC and how it is set up.
+
+### `system.monitors()` → `Monitor[]`
+
+Lists the monitors.
+
+### `system.info()` → `SystemInfo`
+
+Tells what Windows is set to.
+
+### `system.idle()` → `number`
+
+Seconds since the user has last used the keyboard or the mouse.
+
+### Monitor
+
+A monitor, in pixels. The part that the taskbar leaves free begins with `work_`. `scale` is 1.5 for 150%.
+
+- `name: string`
+- `is_primary: boolean`
+- `scale: number`
+- `x: integer`
+- `y: integer`
+- `width: integer`
+- `height: integer`
+- `work_x: integer`
+- `work_y: integer`
+- `work_width: integer`
+- `work_height: integer`
+
+### SystemInfo
+
+`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`.
+
+- `build: integer`
+- `language: string`
+- `is_dark: boolean`
+- `is_high_contrast: boolean`
+- `processors: integer`
 
 ## time
 

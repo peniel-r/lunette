@@ -68,18 +68,34 @@ static const struct {
 } KINDS[] = { { "boolean", VALUE_BOOLEAN }, { "integer", VALUE_INTEGER },   { "number", VALUE_NUMBER },
               { "string", VALUE_TEXT },     { "function", VALUE_FUNCTION }, { "any", VALUE_ANY } };
 
-const char *parameter_type_name(const Parameter *parameter) {
+static const char *plain_name(const Parameter *parameter, ValueKind kind) {
     for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++) {
-        if (KINDS[i].kind == parameter->kind) {
+        if (KINDS[i].kind == kind) {
             return KINDS[i].name;
         }
     }
-    return parameter->kind == VALUE_OBJECT ? parameter->type->name : "nil";
+    return kind == VALUE_OBJECT ? parameter->type->name : kind == VALUE_RECORD ? parameter->record->type->name : "nil";
 }
 
-static bool cut_question_mark(Text *text) {
-    bool found = text->length > 0 && text->data[text->length - 1] == '?';
-    text->length -= found;
+const char *parameter_type_name(const Parameter *parameter, char buffer[static 64]) {
+    if (parameter->kind != VALUE_LIST && parameter->kind != VALUE_MAP) {
+        return plain_name(parameter, parameter->kind);
+    }
+    snprintf(buffer, 64, "%s%s", plain_name(parameter, parameter->item), parameter->kind == VALUE_LIST ? "[]" : "{}");
+    return buffer;
+}
+
+Parameter parameter_item(const Parameter *parameter) {
+    Parameter item = *parameter;
+    item.kind      = parameter->item;
+    item.optional  = false;
+    return item;
+}
+
+static bool cut_end(Text *text, const char *end) {
+    size_t length = strlen(end);
+    bool   found  = text->length >= length && memcmp(text->data + text->length - length, end, length) == 0;
+    text->length -= found ? length : 0;
     return found;
 }
 
@@ -92,7 +108,7 @@ static bool is_name(Text text) {
     return ok;
 }
 
-static bool find_type(const Module *module, Text name, Parameter *parameter) {
+static bool find_plain_type(const Module *module, Text name, Records *records, Parameter *parameter) {
     for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++) {
         if (text_equals(name, KINDS[i].name)) {
             parameter->kind = KINDS[i].kind;
@@ -106,10 +122,64 @@ static bool find_type(const Module *module, Text name, Parameter *parameter) {
             return true;
         }
     }
+    for (const RecordType *type = module->records; type != nullptr && type->name != nullptr; type++) {
+        Error ignored;
+        if (text_equals(name, type->name)) {
+            parameter->kind = VALUE_RECORD;
+            return record_parse(module, type, records, &parameter->record, &ignored);
+        }
+    }
     return false;
 }
 
-static bool parse_parameters(const Module *module, const Function *function, Signature *signature) {
+static bool find_type(const Module *module, Text name, Records *records, Parameter *parameter) {
+    ValueKind container = cut_end(&name, "[]") ? VALUE_LIST : cut_end(&name, "{}") ? VALUE_MAP : VALUE_NONE;
+    if (!find_plain_type(module, name, records, parameter)) {
+        return false;
+    }
+    if (container != VALUE_NONE) {
+        parameter->item = parameter->kind;
+        parameter->kind = container;
+    }
+    return parameter->item < VALUE_FUNCTION;
+}
+
+// "name?: type"
+static bool parse_parameter(const Module *module, Text text, Records *records, Parameter *parameter) {
+    parameter->name     = text_cut(&text, ':');
+    parameter->optional = cut_end(&parameter->name, "?");
+    return is_name(parameter->name) && find_type(module, text_trim(text), records, parameter);
+}
+
+bool record_parse(const Module *module, const RecordType *type, Records *records, const Record **record, Error *error) {
+    for (*record = records->first; *record != nullptr; *record = (*record)->next) {
+        if ((*record)->type == type) {
+            return true;
+        }
+    }
+    Text rest  = text_trim(text_of(type->fields));
+    int  count = 1;
+    for (size_t i = 0; i < rest.length; i++) {
+        count += rest.data[i] == ',';
+    }
+    Record *new = arena_push(records->arena, sizeof(*new), alignof(Record));
+    if (new == nullptr ||
+        (new->fields = arena_push(records->arena, (size_t)count * sizeof(Parameter), alignof(Parameter))) == nullptr) {
+        return error_set(error, "no_memory", "describe", "no memory for %s", type->name);
+    }
+    new->type      = type;
+    new->next      = records->first;
+    records->first = new; // Already now, because it may contain itself
+    *record        = new;
+    bool ok        = type->help[0] != 0 && is_name(text_of(type->name));
+    for (; new->count < count && ok; new->count++) {
+        Parameter *field = &new->fields[new->count];
+        ok = parse_parameter(module, text_cut(&rest, ','), records, field) && field->kind < VALUE_FUNCTION;
+    }
+    return ok || error_set(error, "invalid", "describe", "%s.%s has a wrong description", module->name, type->name);
+}
+
+static bool parse_parameters(const Module *module, const Function *function, Records *records, Signature *signature) {
     Text rest = text_trim(text_of(function->parameters));
     while (rest.length > 0) {
         size_t length = rest.length;
@@ -118,15 +188,12 @@ static bool parse_parameters(const Module *module, const Function *function, Sig
         if (signature->count == PARAMETERS_MAX || (comma && text_trim(rest).length == 0)) {
             return false;
         }
-        Parameter *parameter = &signature->parameters[signature->count];
-        parameter->name      = text_cut(&type, ':');
-        parameter->optional  = cut_question_mark(&parameter->name);
-        if (text_equals(parameter->name, "...") && !parameter->optional) {
-            *parameter             = (Parameter){};
+        if (type.length >= 3 && memcmp(type.data, "...", 3) == 0) {
             signature->is_variadic = true;
-            return text_equals(text_trim(type), "any") && !comma;
+            return text_equals(text_cut(&type, ':'), "...") && text_equals(text_trim(type), "any") && !comma;
         }
-        if (!is_name(parameter->name) || !find_type(module, text_trim(type), parameter) ||
+        Parameter *parameter = &signature->parameters[signature->count];
+        if (!parse_parameter(module, type, records, parameter) ||
             (signature->count > 0 && parameter[-1].optional && !parameter->optional)) {
             return false;
         }
@@ -135,7 +202,7 @@ static bool parse_parameters(const Module *module, const Function *function, Sig
     return true;
 }
 
-static bool parse_result(const Module *module, const Function *function, Signature *signature) {
+static bool parse_result(const Module *module, const Function *function, Records *records, Signature *signature) {
     Text rest = text_trim(text_of(function->result)), after = rest;
     if (text_equals(text_cut(&after, ' '), "later")) {
         signature->waits = true;
@@ -151,12 +218,13 @@ static bool parse_result(const Module *module, const Function *function, Signatu
         return true; // `true` when all went well
     }
     signature->can_fail        = text_equals(more, "error");
-    signature->result.optional = cut_question_mark(&type);
+    signature->result.optional = cut_end(&type, "?");
     return (type.length == 0 && !signature->can_fail && !signature->result.optional) ||
-           find_type(module, type, &signature->result);
+           find_type(module, type, records, &signature->result);
 }
 
-bool signature_parse(const Module *module, const Function *function, Signature *signature, Error *error) {
+bool signature_parse(const Module *module, const Function *function, Records *records, Signature *signature,
+                     Error *error) {
     *signature = (Signature){};
     Text name  = text_of(function->name);
     Text type  = memchr(name.data, ':', name.length) != nullptr ? text_cut(&name, ':') : (Text){};
@@ -165,11 +233,12 @@ bool signature_parse(const Module *module, const Function *function, Signature *
         signature->is_method          = true;
         signature->count              = 1;
         signature->parameters[0].name = text_of("self");
-        ok = find_type(module, type, &signature->parameters[0]) && signature->parameters[0].kind == VALUE_OBJECT;
+        ok                            = find_type(module, type, records, &signature->parameters[0]) &&
+                                        signature->parameters[0].kind == VALUE_OBJECT;
     }
     signature->name = name;
-    ok              = ok && is_name(name) && function->help[0] != 0 && parse_parameters(module, function, signature) &&
-                      parse_result(module, function, signature);
+    ok = ok && is_name(name) && function->help[0] != 0 && parse_parameters(module, function, records, signature) &&
+         parse_result(module, function, records, signature);
     // Modules never see Lua, so they cannot do anything with its values
     bool has_lua = signature->is_variadic || signature->result.kind >= VALUE_FUNCTION;
     for (int i = 0; i < signature->count; i++) {

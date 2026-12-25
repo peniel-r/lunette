@@ -6,6 +6,9 @@
 #include "base/error.h"
 #include "base/text.h"
 
+// With \\ between the names. nullptr on failure
+const char *file_full_path(Arena *arena, const char *path, Error *error);
+
 // Reads a whole file of at most `max` bytes
 [[nodiscard]] bool file_read(Arena *arena, const char *path, size_t max, Text *text, Error *error);
 

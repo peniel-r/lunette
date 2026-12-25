@@ -15,11 +15,19 @@ typedef struct {
 } Source;
 
 typedef struct {
-    const char        *name;
-    const char *const *capabilities; // What the app may do
-    size_t             capability_count;
-    const Source      *sources;
-    size_t             source_count;
+    const char *capability;
+    const Text *values; // Only these: folders, programs, whatever its module says. Each has a zero after it
+    size_t      count;
+    bool        is_all; // Without a limit
+} Grant;
+
+typedef struct {
+    const char   *name;
+    const char   *folder; // Full path, with \ between the names. nullptr if it is not on a disk
+    const Grant  *grants; // What the app may do
+    size_t        grant_count;
+    const Source *sources;
+    size_t        source_count;
 } Package;
 
 // Everything it holds lies in the arena, or is a constant of the modules. A capability that no module asks for is an

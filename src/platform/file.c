@@ -1,4 +1,5 @@
 #include "platform/file.h"
+#include "base/wide.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,30 +19,35 @@ static bool fail(Error *error, const char *op, const char *path, uint32_t os) {
     return false;
 }
 
-// nullptr, with GetLastError, if there is no memory or the text is not UTF-8
-static wchar_t *to_wide(Arena *arena, const char *text) {
-    int      length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
-    wchar_t *wide   = nullptr;
-    if (length > 0) {
-        wide = arena_push(arena, (size_t)length * sizeof(wchar_t), alignof(wchar_t));
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+const char *file_full_path(Arena *arena, const char *path, Error *error) {
+    const wchar_t *wide   = wide_from(arena, text_of(path), error);
+    DWORD          length = wide != nullptr ? GetFullPathNameW(wide, 0, nullptr, nullptr) : 0;
+    if (length == 0) {
+        return wide != nullptr ? (fail(error, "open", path, GetLastError()), nullptr) : nullptr;
     }
-    if (wide != nullptr) {
-        MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, length);
+    wchar_t *full = arena_push(arena, length * sizeof(wchar_t), alignof(wchar_t));
+    Text     text = {};
+    if (full != nullptr) {
+        length = GetFullPathNameW(wide, length, full, nullptr); // Now without the zero
+        text   = wide_to_text(arena, full, length);
     }
-    return wide;
+    if (text.data == nullptr) {
+        no_memory(error);
+    }
+    return text.data;
 }
 
 bool file_read(Arena *arena, const char *path, size_t max, Text *text, Error *error) {
     size_t         mark = arena->used;
-    const wchar_t *wide = to_wide(arena, path);
-    HANDLE file = wide == nullptr
-                      ? INVALID_HANDLE_VALUE
-                      : CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const wchar_t *wide = wide_from(arena, text_of(path), error);
+    *text               = (Text){};
+    if (wide == nullptr) {
+        return false;
+    }
+    HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD  os   = GetLastError();
     arena_reset(arena, mark);
-    *text = (Text){};
     if (file == INVALID_HANDLE_VALUE) {
         return fail(error, "open", path, os);
     }
@@ -125,9 +131,12 @@ static bool search(Search *all, const char *below, int depth) {
         return no_memory(all->error);
     }
     snprintf(pattern, size, "%s/%s*", all->folder, below);
-    const wchar_t *wide = to_wide(all->arena, pattern);
-    HANDLE         find = wide != nullptr ? FindFirstFileW(wide, &data) : INVALID_HANDLE_VALUE;
-    DWORD          os   = GetLastError();
+    const wchar_t *wide = wide_from(all->arena, text_of(pattern), all->error);
+    if (wide == nullptr) {
+        return false;
+    }
+    HANDLE find = FindFirstFileW(wide, &data);
+    DWORD  os   = GetLastError();
     if (find == INVALID_HANDLE_VALUE) {
         fail(all->error, "find", pattern, os);
         arena_reset(all->arena, mark);

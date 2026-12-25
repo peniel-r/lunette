@@ -13,4 +13,7 @@
 // fail in it. Tasks do not need this
 [[nodiscard]] HostStatus bind_call(lua_State *L, App *app, const char *what, int arguments, int results);
 
+// What a function returns after nil
+void bind_push_error(lua_State *L, const Error *error);
+
 #endif

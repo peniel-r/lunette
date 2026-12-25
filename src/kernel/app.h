@@ -7,12 +7,16 @@
 #include "kernel/loop.h"
 #include "kernel/package.h"
 
+#include <stdatomic.h>
+
 typedef struct {
-    const Package *package;            // Its name, its files, and what it may do. The caller keeps it
-    Arena          call;               // Temporary memory of the current call from Lua
-    Loop          *loop;               // What it waits for
-    Handles        handles;            // Its objects
-    size_t         memory, memory_max; // Held by its objects, outside of Lua
+    const Package *package; // Its name, its files, and what it may do. The caller keeps it
+    Arena          call;    // Temporary memory of the current call from Lua
+    Loop          *loop;    // What it waits for
+    Handles        handles; // Its objects
+    Arena          kept;    // Until the app ends
+    _Atomic size_t memory;  // Held by its objects and jobs, outside of Lua
+    size_t         memory_max;
 } App;
 
 // app_close is needed also when this fails
@@ -20,8 +24,15 @@ typedef struct {
 void               app_close(App *app); // Close the Lua host first: finalizers of scripts may still use objects
 
 bool app_may(const App *app, const char *capability); // nullptr: needs none
+// What a capability covers. nullptr: the app does not have it
+const Grant *app_grant(const App *app, const char *capability);
 
-// Memory of an object, zeroed, which counts towards the limit of the app. nullptr if that is reached
+// ---- On any thread
+
+// Counts memory from elsewhere towards the limit of the app. False if that is reached
+[[nodiscard]] bool app_count(App *app, size_t size);
+void               app_uncount(App *app, size_t size);
+// Memory of an object, zeroed, which counts as well. nullptr if there is none
 [[nodiscard]] void *app_allocate(App *app, size_t size);
 void                app_free(App *app, void *block, size_t size);
 

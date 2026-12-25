@@ -17,19 +17,33 @@ const lunette_sources: []const []const u8 = &.{
     "src/base/arena.c",
     "src/base/error.c",
     "src/base/log.c",
+    "src/base/wide.c",
     "src/platform/file.c",
+    "src/platform/path.c",
+    "src/platform/winrt.c",
     "src/kernel/app.c",
     "src/kernel/handle.c",
+    "src/kernel/job.c",
     "src/kernel/loop.c",
     "src/kernel/module.c",
     "src/kernel/package.c",
     "src/kernel/reference.c",
     "src/bind/bind.c",
     "src/bind/host.c",
+    "src/bind/json.c",
     "src/bind/require.c",
     "src/bind/scheduler.c",
     "src/modules/buffer.c",
+    "src/modules/clipboard.c",
+    "src/modules/fs.c",
     "src/modules/log.c",
+    "src/modules/net.c",
+    "src/modules/notification.c",
+    "src/modules/pipe.c",
+    "src/modules/power.c",
+    "src/modules/process.c",
+    "src/modules/program.c",
+    "src/modules/system.c",
     "src/modules/time.c",
     "src/run.c",
 };
@@ -38,21 +52,32 @@ const lunette_headers: []const []const u8 = &.{
     "src/base/error.h",
     "src/base/log.h",
     "src/base/text.h",
+    "src/base/wide.h",
     "src/platform/file.h",
+    "src/platform/path.h",
+    "src/platform/winrt.h",
     "src/kernel/app.h",
     "src/kernel/handle.h",
+    "src/kernel/job.h",
     "src/kernel/loop.h",
     "src/kernel/module.h",
     "src/kernel/package.h",
     "src/kernel/reference.h",
     "src/bind/bind.h",
     "src/bind/host.h",
+    "src/bind/json.h",
     "src/bind/require.h",
     "src/bind/scheduler.h",
     "src/modules/modules.h",
+    "src/modules/program.h",
     "src/run.h",
+    "tests/script_test.h",
     "tests/test.h",
 };
+
+// The Windows Runtime, which has another name in the libraries of the Windows SDK
+const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
+const lunette_libraries: []const []const u8 = &.{ "advapi32", "ole32", "powrprof", "shell32", "shlwapi", "user32", "winhttp" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -102,11 +127,16 @@ pub fn build(b: *std.Build) void {
     lunette.root_module.addCSourceFiles(.{ .files = lunette_sources ++ [_][]const u8{"src/main.c"}, .flags = c_flags });
     lunette.root_module.linkLibrary(lua);
     lunette.root_module.linkLibrary(toml);
+    for (lunette_libraries ++ winrt_libraries) |name| lunette.root_module.linkSystemLibrary(name, .{});
     b.installArtifact(lunette);
 
+    const only = b.option([]const u8, "test", "Run only the tests in tests/<name>_test.c");
+    var found = only == null;
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    for ([_][]const u8{ "host", "kernel", "package", "task" }) |name| {
+    for ([_][]const u8{ "fs", "host", "kernel", "net", "package", "process", "system", "task" }) |name| {
+        if (only != null and !std.mem.eql(u8, only.?, name)) continue;
+        found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
         const exe = b.addExecutable(.{
             .name = b.fmt("{s}-test", .{name}),
@@ -119,10 +149,12 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
         exe.root_module.linkLibrary(lua);
         exe.root_module.linkLibrary(toml);
-        exe.root_module.linkSystemLibrary("psapi", .{});
+        for (lunette_libraries ++ winrt_libraries ++ [_][]const u8{ "psapi", "ws2_32" }) |library| exe.root_module.linkSystemLibrary(library, .{});
         test_step.dependOn(&b.addRunArtifact(exe).step);
         asan_step.dependOn(addAsanTest(b, name, source, lua_source, toml_source));
     }
+
+    if (!found) @panic("there are no tests with this name");
 
     // The program itself, with the example
     const hello = b.addRunArtifact(lunette);
@@ -135,6 +167,11 @@ pub fn build(b: *std.Build) void {
     check.addArg("check");
     check.addDirectoryArg(b.path("examples/hello"));
     check.expectStdOutEqual("hello: 2 files are fine\n");
+    const check_wmstack = b.addRunArtifact(lunette);
+    check_wmstack.addArg("check");
+    check_wmstack.addDirectoryArg(b.path("examples/wmstack"));
+    check_wmstack.expectStdOutEqual("wmstack: 1 file is fine\n");
+    test_step.dependOn(&check_wmstack.step);
     test_step.dependOn(&check.step);
 
     // The reference is written from the descriptions of the modules
@@ -177,7 +214,8 @@ fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_
     clang.addArg("-w"); // The warnings of Lua and tomlc17 are not ours to fix
     for (lua_sources) |file| clang.addFileArg(lua_source.path(b, file));
     clang.addFileArg(toml_source.path(b, "tomlc17.c"));
-    clang.addArgs(&.{ "-lpsapi", "-o" });
+    for (lunette_libraries) |library| clang.addArg(b.fmt("-l{s}", .{library}));
+    clang.addArgs(&.{ "-lruntimeobject", "-lpsapi", "-lws2_32", "-o" });
     const exe = clang.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
     const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));
     run.addFileArg(exe);

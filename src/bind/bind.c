@@ -1,7 +1,9 @@
 #include "bind/bind.h"
+#include "bind/json.h"
 #include "bind/require.h"
 
 #include <lauxlib.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,7 +31,7 @@ static int error_to_text(lua_State *L) {
     return 1;
 }
 
-static void push_error(lua_State *L, const Error *error) {
+void bind_push_error(lua_State *L, const Error *error) {
     lua_createtable(L, 0, 4);
     lua_pushstring(L, error->code);
     lua_setfield(L, -2, "code");
@@ -49,7 +51,46 @@ static bool matches(const Parameter *declared, ValueKind kind) {
            (kind == VALUE_BLOCK && declared->kind == VALUE_TEXT);
 }
 
+static void push_value(lua_State *L, const Parameter *declared, const Value *value);
+
+static void push_checked(lua_State *L, const Parameter *declared, const Value *value) {
+    if (!matches(declared, value->kind)) {
+        luaL_error(L, "a field returned something else than its description says");
+    }
+    push_value(L, declared, value);
+}
+
+static void push_table(lua_State *L, const Parameter *declared, const Value *value) {
+    const Value *items  = value->list.items;
+    size_t       count  = value->list.count;
+    bool         is_map = value->kind == VALUE_MAP;
+    if (value->kind == VALUE_RECORD) {
+        lua_createtable(L, 0, declared->record->count);
+        for (size_t i = 0; i < count && i < (size_t)declared->record->count; i++) {
+            const Parameter *field = &declared->record->fields[i];
+            lua_pushlstring(L, field->name.data, field->name.length);
+            push_checked(L, field, &items[i]);
+            lua_rawset(L, -3);
+        }
+        return;
+    }
+    Parameter item = parameter_item(declared);
+    int       size = count < INT_MAX ? (int)count : INT_MAX;
+    lua_createtable(L, is_map ? 0 : size, is_map ? size / 2 : 0);
+    for (size_t i = 0; i < count; i++) {
+        if (is_map) {
+            lua_pushlstring(L, items[i].text.data, items[i].text.length);
+            push_checked(L, &item, &items[++i]);
+            lua_rawset(L, -3);
+        } else {
+            push_checked(L, &item, &items[i]);
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+    }
+}
+
 static void push_value(lua_State *L, const Parameter *declared, const Value *value) {
+    luaL_checkstack(L, 4, "too many tables in each other");
     switch (value->kind) {
         case VALUE_NONE:
             lua_pushnil(L);
@@ -66,8 +107,16 @@ static void push_value(lua_State *L, const Parameter *declared, const Value *val
         case VALUE_TEXT:
             lua_pushlstring(L, value->text.data, value->text.length);
             break;
-        case VALUE_BLOCK:
-            host_push_block(L, (char *)value->text.data, value->text.length);
+        case VALUE_BLOCK: {
+            char *block         = *value->block.owner;
+            *value->block.owner = nullptr; // Lua has it now, also if this raises
+            host_push_block(L, block, value->block.length);
+            break;
+        }
+        case VALUE_RECORD:
+        case VALUE_LIST:
+        case VALUE_MAP:
+            push_table(L, declared, value);
             break;
         case VALUE_OBJECT:
             // If there is no memory for this, the object stays with the app until that closes
@@ -103,10 +152,174 @@ static const void *metatable_of(lua_State *L, const ObjectType *type) {
     return metatable;
 }
 
+// Where a value is, for messages: options.headers.Accept
+typedef struct Place {
+    const struct Place *outer; // nullptr for an argument
+    int                 argument, depth;
+    Text                name;
+    lua_Integer         index; // In a list. 0: `name` counts
+} Place;
+
+static const char *got_name(lua_State *L, int index, const Parameter *parameter) {
+    if (lua_type(L, index) == LUA_TNUMBER && parameter->kind == VALUE_INTEGER) {
+        return "a number with a fraction";
+    }
+    if (lua_type(L, index) == LUA_TUSERDATA && luaL_getmetafield(L, index, "__name") == LUA_TSTRING) {
+        return lua_tostring(L, -1);
+    }
+    return luaL_typename(L, index);
+}
+
+static const char *push_place(lua_State *L, const Place *place) {
+    if (place->outer == nullptr) {
+        return lua_pushlstring(L, place->name.data, place->name.length);
+    }
+    const char *outer = push_place(L, place->outer);
+    if (place->index != 0) {
+        return lua_pushfstring(L, "%s[%I]", outer, (LUAI_UACINT)place->index);
+    }
+    return lua_pushfstring(L, "%s.%s", outer, lua_pushlstring(L, place->name.data, place->name.length));
+}
+
+static int raise_type(lua_State *L, int index, const Parameter *parameter, const Place *place) {
+    char buffer[64];
+    luaL_checkstack(L, 2 * place->depth + 8, "too many tables in each other");
+    const char *got  = got_name(L, lua_absindex(L, index), parameter); // First: `index` could be the top of the stack
+    const char *want = parameter_type_name(parameter, buffer);
+    return luaL_argerror(L, place->argument,
+                         lua_pushfstring(L, "%s must be %s, got %s", push_place(L, place), want, got));
+}
+
+static bool read_value(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter,
+                       const void *metatable, Value *value, const Place *place);
+
+// `item` is on top of the stack, and is taken away
+static void read_item(lua_State *L, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+                      const Place *place) {
+    const void *metatable = parameter->kind == VALUE_OBJECT ? metatable_of(L, parameter->type) : nullptr;
+    if (!read_value(L, -1, scheduler, parameter, metatable, value, place)) {
+        raise_type(L, -1, parameter, place);
+    }
+    lua_pop(L, 1);
+}
+
+static Value *push_items(lua_State *L, const Scheduler *scheduler, size_t count) {
+    Value *items = count <= SIZE_MAX / sizeof(Value)
+                       ? arena_push(&scheduler->app->call, count * sizeof(Value), alignof(Value))
+                       : nullptr;
+    if (items == nullptr) {
+        luaL_error(L, "not enough memory for the arguments");
+    }
+    return items;
+}
+
+static size_t count_keys(lua_State *L, int table) {
+    size_t count = 0;
+    for (lua_pushnil(L); lua_next(L, table) != 0; lua_pop(L, 1)) {
+        count++;
+    }
+    return count;
+}
+
+// The field whose name is the key below the top of the stack, or -1
+static int find_field(lua_State *L, const Record *record) {
+    if (lua_type(L, -2) != LUA_TSTRING) {
+        return -1;
+    }
+    Text key;
+    key.data = lua_tolstring(L, -2, &key.length);
+    for (int i = 0; i < record->count; i++) {
+        if (text_same(key, record->fields[i].name)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void read_record(lua_State *L, int table, const Scheduler *scheduler, const Record *record, Value *value,
+                        const Place *outer) {
+    Place place       = { outer, outer->argument, outer->depth + 1, {}, 0 };
+    value->list.count = (size_t)record->count;
+    value->list.items = push_items(L, scheduler, value->list.count);
+    for (lua_pushnil(L); lua_next(L, table) != 0;) { // read_item takes the value away
+        int i = find_field(L, record);
+        if (i < 0) {
+            const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : luaL_typename(L, -2);
+            luaL_argerror(L, outer->argument, lua_pushfstring(L, "%s has no field '%s'", push_place(L, outer), key));
+        }
+        place.name = record->fields[i].name;
+        read_item(L, scheduler, &record->fields[i], &value->list.items[i], &place);
+    }
+    for (int i = 0; i < record->count; i++) {
+        if (value->list.items[i].kind == VALUE_NONE && !record->fields[i].optional) {
+            place.name = record->fields[i].name;
+            lua_pushnil(L);
+            raise_type(L, -1, &record->fields[i], &place);
+        }
+    }
+}
+
+static void read_list(lua_State *L, int table, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+                      const Place *outer) {
+    Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
+    Parameter item    = parameter_item(parameter);
+    value->list.count = (size_t)lua_rawlen(L, table);
+    value->list.items = push_items(L, scheduler, value->list.count);
+    for (size_t i = 0; i < value->list.count; i++) {
+        place.index = (lua_Integer)i + 1;
+        lua_rawgeti(L, table, place.index);
+        read_item(L, scheduler, &item, &value->list.items[i], &place);
+    }
+    if (count_keys(L, table) != value->list.count) {
+        luaL_argerror(L, outer->argument,
+                      lua_pushfstring(L, "%s must be a list, without other keys", push_place(L, outer)));
+    }
+}
+
+static void read_map(lua_State *L, int table, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+                     const Place *outer) {
+    Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
+    Parameter item    = parameter_item(parameter);
+    value->list.count = 0;
+    value->list.items = push_items(L, scheduler, count_keys(L, table) * 2);
+    for (lua_pushnil(L); lua_next(L, table) != 0;) { // read_item takes the value away
+        Value *entry = &value->list.items[value->list.count];
+        if (lua_type(L, -2) != LUA_TSTRING) { // lua_tolstring would change a number, which confuses lua_next
+            luaL_argerror(L, outer->argument, lua_pushfstring(L, "%s must have texts as keys", push_place(L, outer)));
+        }
+        *entry           = (Value){ .kind = VALUE_TEXT };
+        entry->text.data = lua_tolstring(L, -2, &entry->text.length);
+        place.name       = entry->text;
+        read_item(L, scheduler, &item, &entry[1], &place);
+        value->list.count += 2;
+    }
+}
+
+// Without metamethods, and without new values in Lua: those could start finalizers of the script, which may close an
+// object that was already read. Raises for what is wrong in the table
+static bool read_table(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter, Value *value,
+                       const Place *place) {
+    constexpr int DEPTH_MAX = 32; // Tables can contain themselves
+    int           table     = lua_absindex(L, index);
+    if (lua_type(L, table) != LUA_TTABLE) {
+        return false;
+    }
+    if (place->depth >= DEPTH_MAX) {
+        luaL_argerror(L, place->argument, "too many tables in each other");
+    }
+    luaL_checkstack(L, 8, "too many tables in each other");
+    if (parameter->kind == VALUE_RECORD) {
+        read_record(L, table, scheduler, parameter->record, value, place);
+    } else {
+        (parameter->kind == VALUE_LIST ? read_list : read_map)(L, table, scheduler, parameter, value, place);
+    }
+    return true;
+}
+
 // Strict: Lua itself would take "10" for a number and 10 for a text
-static bool read_argument(lua_State *L, int index, const Binding *binding, Value *value) {
-    const Parameter *parameter = &binding->signature.parameters[index - 1];
-    int              type = lua_type(L, index), ok = 0;
+static bool read_value(lua_State *L, int index, const Scheduler *scheduler, const Parameter *parameter,
+                       const void *metatable, Value *value, const Place *place) {
+    int type = lua_type(L, index), ok = 0;
     if (type == LUA_TNIL || type == LUA_TNONE) {
         value->kind = VALUE_NONE;
         return parameter->optional;
@@ -130,14 +343,18 @@ static bool read_argument(lua_State *L, int index, const Binding *binding, Value
             }
             break;
         case VALUE_OBJECT: {
-            void *object = to_object(L, index, binding->metatables[index - 1]);
+            void *object = to_object(L, index, metatable);
             if (object != nullptr && parameter->type->destroy != nullptr) {
-                object = handles_get(&binding->scheduler->app->handles, *(const Handle *)object, parameter->type);
+                object = handles_get(&scheduler->app->handles, *(const Handle *)object, parameter->type);
             }
             value->object = object;
             ok            = object != nullptr;
             break;
         }
+        case VALUE_RECORD:
+        case VALUE_LIST:
+        case VALUE_MAP:
+            return read_table(L, index, scheduler, parameter, value, place);
         case VALUE_FUNCTION:
             ok = type == LUA_TFUNCTION;
             break;
@@ -151,27 +368,21 @@ static bool read_argument(lua_State *L, int index, const Binding *binding, Value
     return ok;
 }
 
-static int raise_argument(lua_State *L, int index, const Binding *binding) {
+static int raise_argument(lua_State *L, int index, const Binding *binding, const Place *place) {
     const Parameter *parameter = &binding->signature.parameters[index - 1];
     if (parameter->kind == VALUE_OBJECT && to_object(L, index, binding->metatables[index - 1]) != nullptr) {
         return luaL_argerror(L, index, "it is closed");
     }
-    const char *got = luaL_typename(L, index); // Before anything is pushed: that could end up at `index`
-    if (lua_type(L, index) == LUA_TNUMBER && parameter->kind == VALUE_INTEGER) {
-        got = "a number with a fraction";
-    } else if (lua_type(L, index) == LUA_TUSERDATA && luaL_getmetafield(L, index, "__name") == LUA_TSTRING) {
-        got = lua_tostring(L, -1);
-    }
-    const char *name = lua_pushlstring(L, parameter->name.data, parameter->name.length);
-    return luaL_argerror(L, index,
-                         lua_pushfstring(L, "%s must be %s, got %s", name, parameter_type_name(parameter), got));
+    return raise_type(L, index, parameter, place);
 }
 
 static void read_arguments(lua_State *L, const Binding *binding, Call *call) {
     const Signature *signature = &binding->signature;
     for (int i = 0; i < signature->count; i++) {
-        if (!read_argument(L, i + 1, binding, &call->arguments[i])) {
-            raise_argument(L, i + 1, binding);
+        const Parameter *parameter = &signature->parameters[i];
+        Place            place     = { .argument = i + 1, .name = parameter->name };
+        if (!read_value(L, i + 1, binding->scheduler, parameter, binding->metatables[i], &call->arguments[i], &place)) {
+            raise_argument(L, i + 1, binding, &place);
         }
     }
 }
@@ -187,7 +398,7 @@ static int push_result(lua_State *L, const Binding *binding, const Call *call, C
     const Signature *signature = &binding->signature;
     if (status == CALL_FAILED && signature->can_fail) {
         lua_pushnil(L);
-        push_error(L, &call->error);
+        bind_push_error(L, &call->error);
         return 2;
     }
     if (status == CALL_FAILED || status == CALL_MISUSE) {
@@ -338,19 +549,25 @@ typedef struct {
     Scheduler           *scheduler;
     const Module *const *modules;
     size_t               count;
+    Records             *records;
     Error               *error;
     bool                 ok;
 } Setup;
+
+static Provided provided_function(const Function *function) {
+    Provided provided = scheduler_function(function);
+    return provided != nullptr ? provided : json_function(function);
+}
 
 // The table of the module is on top
 static bool add_function(lua_State *L, const Setup *setup, const Module *module, const Function *function) {
     Binding *binding           = lua_newuserdatauv(L, sizeof(*binding), 0);
     *binding                   = (Binding){ .scheduler = setup->scheduler,
                                             .function  = function,
-                                            .provided  = scheduler_function(function),
+                                            .provided  = provided_function(function),
                                             .allowed   = app_may(setup->scheduler->app, function->capability) };
     const Signature *signature = &binding->signature;
-    if (!signature_parse(module, function, &binding->signature, setup->error)) {
+    if (!signature_parse(module, function, setup->records, &binding->signature, setup->error)) {
         return false;
     }
     if (function->run == nullptr && binding->provided == nullptr) {
@@ -411,8 +628,9 @@ static int set_up(lua_State *L) {
 }
 
 bool bind_modules(Scheduler *scheduler, const Module *const *modules, size_t count, Error *error) {
-    Setup      setup = { .scheduler = scheduler, .modules = modules, .count = count, .error = error };
-    lua_State *L     = host_state(scheduler->host);
+    Records records = { .arena = &scheduler->app->kept };
+    Setup   setup = { .scheduler = scheduler, .modules = modules, .count = count, .records = &records, .error = error };
+    lua_State *L  = host_state(scheduler->host);
     lua_pushcfunction(L, set_up);
     lua_pushlightuserdata(L, &setup);
     if (host_call(L, "setting up modules", 1, 0) != HOST_OK) {

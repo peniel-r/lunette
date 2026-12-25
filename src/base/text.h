@@ -18,6 +18,15 @@ static inline bool text_equals(Text text, const char *string) {
     return strlen(string) == text.length && memcmp(text.data, string, text.length) == 0;
 }
 
+static inline bool text_same(Text a, Text b) {
+    return a.length == b.length && (a.length == 0 || memcmp(a.data, b.data, a.length) == 0);
+}
+
+static inline bool text_starts_with(Text text, const char *start) {
+    size_t length = strlen(start);
+    return text.length >= length && memcmp(text.data, start, length) == 0;
+}
+
 static inline Text text_trim(Text text) {
     while (text.length > 0 && text.data[0] == ' ') {
         text.data++;

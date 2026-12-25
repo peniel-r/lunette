@@ -9,10 +9,17 @@ static int first(const Signature *signature) {
     return signature->is_method ? 1 : 0;
 }
 
+static void write_parameter(FILE *file, const Parameter *parameter) {
+    char buffer[64];
+    write_text(file, parameter->name);
+    fprintf(file, "%s: %s", parameter->optional ? "?" : "", parameter_type_name(parameter, buffer));
+}
+
 static void write_result(FILE *file, const Signature *signature) {
+    char buffer[64];
     bool has_value = signature->result.kind != VALUE_NONE;
     if (has_value || signature->can_fail) {
-        fprintf(file, " → `%s%s`%s", has_value ? parameter_type_name(&signature->result) : "true",
+        fprintf(file, " → `%s%s`%s", has_value ? parameter_type_name(&signature->result, buffer) : "true",
                 signature->result.optional ? "?" : "", signature->can_fail ? ", or `nil` and an error" : "");
     }
 }
@@ -26,10 +33,8 @@ static void write_function(FILE *file, const Module *module, const Function *fun
     write_text(file, signature->name);
     fputc('(', file);
     for (int i = first(signature); i < signature->count; i++) {
-        const Parameter *parameter = &signature->parameters[i];
         fputs(i > first(signature) ? ", " : "", file);
-        write_text(file, parameter->name);
-        fprintf(file, "%s: %s", parameter->optional ? "?" : "", parameter_type_name(parameter));
+        write_parameter(file, &signature->parameters[i]);
     }
     if (signature->is_variadic) {
         fputs(signature->count > first(signature) ? ", ...: any" : "...: any", file);
@@ -44,22 +49,72 @@ static void write_function(FILE *file, const Module *module, const Function *fun
     fputc('\n', file);
 }
 
+// The arena of the records is made and destroyed by the caller
+static bool write_records(FILE *file, const Module *module, Records *records, Error *error) {
+    for (const RecordType *type = module->records; type != nullptr && type->name != nullptr; type++) {
+        const Record *record;
+        if (!record_parse(module, type, records, &record, error)) {
+            return false;
+        }
+        fprintf(file, "\n### %s\n\n%s\n\n", type->name, type->help);
+        for (int i = 0; i < record->count; i++) {
+            fputs("- `", file);
+            write_parameter(file, &record->fields[i]);
+            fputs("`\n", file);
+        }
+    }
+    return true;
+}
+
+static void write_scopes(FILE *file, const Module *module) {
+    for (const Scope *scope = module->scopes; scope != nullptr && scope->name != nullptr; scope++) {
+        fprintf(file, "\n`%s` in app.toml is a list of %s, or `true` for all.\n", scope->name, scope->help);
+    }
+}
+
+static bool write_module(FILE *file, const Module *module, Records *records, Error *error) {
+    fprintf(file, "\n## %s\n\n%s\n", module->name, module->help);
+    write_scopes(file, module);
+    for (size_t i = 0; i < module->function_count; i++) {
+        Signature signature;
+        if (!signature_parse(module, &module->functions[i], records, &signature, error)) {
+            return false;
+        }
+        write_function(file, module, &module->functions[i], &signature);
+    }
+    return write_records(file, module, records, error);
+}
+
+typedef bool (*WriteModule)(FILE *file, const Module *module, Records *records, Error *error);
+
+static bool write_all(FILE *file, const Module *const *modules, size_t count, WriteModule write, Error *error) {
+    Arena   arena;
+    Records records = { .arena = &arena };
+    bool    ok      = arena_create(&arena, 1 << 20) || error_set(error, "no_memory", "describe", "no memory for this");
+    for (size_t i = 0; i < count && ok; i++) {
+        ok = write(file, modules[i], &records, error);
+    }
+    arena_destroy(&arena);
+    return ok;
+}
+
 bool reference_write_markdown(FILE *file, const Module *const *modules, size_t count, Error *error) {
     fputs("# Reference\n\nWritten by `lunette doc reference`. Every object also has `close()` and works with "
           "`<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in "
           "`table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it.\n",
           file);
-    for (size_t i = 0; i < count; i++) {
-        fprintf(file, "\n## %s\n\n%s\n", modules[i]->name, modules[i]->help);
-        for (size_t j = 0; j < modules[i]->function_count; j++) {
-            Signature signature;
-            if (!signature_parse(modules[i], &modules[i]->functions[j], &signature, error)) {
-                return false;
-            }
-            write_function(file, modules[i], &modules[i]->functions[j], &signature);
-        }
+    return write_all(file, modules, count, write_module, error);
+}
+
+// As the language server of Lua writes types
+static void write_typed_name(FILE *file, const Parameter *parameter) {
+    char      buffer[64];
+    Parameter item = parameter_item(parameter);
+    if (parameter->kind == VALUE_MAP) {
+        fprintf(file, "table<string, %s>", parameter_type_name(&item, buffer));
+    } else {
+        fputs(parameter_type_name(parameter, buffer), file);
     }
-    return true;
 }
 
 static void write_typed_function(FILE *file, const Module *module, const Function *function,
@@ -71,16 +126,22 @@ static void write_typed_function(FILE *file, const Module *module, const Functio
     for (int i = first(signature); i < signature->count; i++) {
         fputs("---@param ", file);
         write_text(file, signature->parameters[i].name);
-        fprintf(file, "%s %s\n", signature->parameters[i].optional ? "?" : "",
-                parameter_type_name(&signature->parameters[i]));
+        fputs(signature->parameters[i].optional ? "? " : " ", file);
+        write_typed_name(file, &signature->parameters[i]);
+        fputc('\n', file);
     }
     if (signature->is_variadic) {
         fputs("---@param ... any\n", file);
     }
     bool has_value = signature->result.kind != VALUE_NONE;
     if (has_value || signature->can_fail) {
-        fprintf(file, "---@return %s%s\n", has_value ? parameter_type_name(&signature->result) : "true",
-                signature->can_fail || signature->result.optional ? "?" : "");
+        fputs("---@return ", file);
+        if (has_value) {
+            write_typed_name(file, &signature->result);
+        } else {
+            fputs("true", file);
+        }
+        fputs(signature->can_fail || signature->result.optional ? "?\n" : "\n", file);
     }
     if (signature->can_fail) {
         fputs("---@return Error? error\n", file);
@@ -99,26 +160,42 @@ static void write_typed_function(FILE *file, const Module *module, const Functio
     fputs(") end\n", file);
 }
 
+static bool write_typed_module(FILE *file, const Module *module, Records *records, Error *error) {
+    fprintf(file, "\n---%s\n%s = {}\n", module->help, module->name);
+    for (const ObjectType *const *type = module->types; type != nullptr && *type != nullptr; type++) {
+        fprintf(file,
+                "\n---@class %s\nlocal %s = {}\n\n---Closes it. Closing it again does nothing.\nfunction "
+                "%s:close() end\n",
+                (*type)->name, (*type)->name, (*type)->name);
+    }
+    for (const RecordType *type = module->records; type != nullptr && type->name != nullptr; type++) {
+        const Record *record;
+        if (!record_parse(module, type, records, &record, error)) {
+            return false;
+        }
+        fprintf(file, "\n---%s\n---@class %s\n", type->help, type->name);
+        for (int i = 0; i < record->count; i++) {
+            fputs("---@field ", file);
+            write_text(file, record->fields[i].name);
+            fputs(record->fields[i].optional ? "? " : " ", file);
+            write_typed_name(file, &record->fields[i]);
+            fputc('\n', file);
+        }
+    }
+    for (size_t i = 0; i < module->function_count; i++) {
+        Signature signature;
+        if (!signature_parse(module, &module->functions[i], records, &signature, error)) {
+            return false;
+        }
+        write_typed_function(file, module, &module->functions[i], &signature);
+    }
+    return true;
+}
+
 bool reference_write_types(FILE *file, const Module *const *modules, size_t count, Error *error) {
     fputs("---@meta\n-- Written by `lunette doc types`\n\n---@class Error\n---@field code string For programs, such as "
           "\"not_found\"\n---@field op string What was tried\n---@field message string\n---@field os integer The "
           "number from Windows, or 0\n",
           file);
-    for (size_t i = 0; i < count; i++) {
-        fprintf(file, "\n---%s\n%s = {}\n", modules[i]->help, modules[i]->name);
-        for (const ObjectType *const *type = modules[i]->types; type != nullptr && *type != nullptr; type++) {
-            fprintf(file,
-                    "\n---@class %s\nlocal %s = {}\n\n---Closes it. Closing it again does nothing.\nfunction "
-                    "%s:close() end\n",
-                    (*type)->name, (*type)->name, (*type)->name);
-        }
-        for (size_t j = 0; j < modules[i]->function_count; j++) {
-            Signature signature;
-            if (!signature_parse(modules[i], &modules[i]->functions[j], &signature, error)) {
-                return false;
-            }
-            write_typed_function(file, modules[i], &modules[i]->functions[j], &signature);
-        }
-    }
-    return true;
+    return write_all(file, modules, count, write_typed_module, error);
 }

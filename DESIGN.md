@@ -57,9 +57,11 @@ static const Function FUNCTIONS[] = {
 };
 ```
 
+Lists are written `string[]`, tables with texts as keys `string{}`, and tables with fixed fields have a name and a description of their own, such as `RunOptions`. A field that is not described is an error, with its whole path: `options.headers`. While arguments are read, nothing is allocated in Lua: a finalizer could run and close an object that was read already.
+
 Checks are strict: `"10"` is no number, and an argument too many is an error. A function whose result says `error` can fail, and then gives `nil` and the error. If it fails with `no_memory`, `bind` collects garbage and calls it a second time, since Lua does not see the memory that its garbage holds in objects. So such a function must not have changed anything by then.
 
-**Capabilities.** [`app.toml`](#apps) lists what an app may do; everything else fails with an error that names the capability. Paths are checked on the opened file, not on their text, so links cannot lead out of a folder. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
+**Capabilities.** [`app.toml`](#apps) lists what an app may do; everything else fails with an error that names the capability. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
 
 ## Apps
 
@@ -69,16 +71,48 @@ An app is a folder with `app.toml`, `main.lua`, and what else it needs. `example
 name = "mixer"      # Lowercase letters, digits, - and _
 
 [capabilities]      # Everything else is refused
-audio.play = true
+clipboard.read = true
+fs.read = ["documents/mixer", "D:/samples"]
+net.http = ["api.example.com"]
 ```
 
-- **A typing error is an error.** A setting or capability that does not exist stops the app before it starts. The capabilities that exist are those in the descriptions of the modules, so there is no second list. Those that need more than yes or no, such as folders for files, get a form of their own with their module.
+- **A typing error is an error.** A setting or capability that does not exist stops the app before it starts. The capabilities that exist are those in the descriptions of the modules, so there is no second list. Some take a list, such as folders or hosts, and `true` means all. Each module checks its own entries before the app starts.
 - **All Lua files are read before the app starts**, 16 MB at most, without hidden ones and without following links. So `require` never waits for a disk, and can only find what lies in the folder: `require "ui.mixer"` looks for `ui/mixer.lua` in a list, not on the disk.
 - **`require` runs a file once** and keeps what it returned. The file cannot wait while it runs, or another task could get it half done. It can start tasks. A circle is an error.
 - **If `main.lua` fails, the app ends**, because it is only half set up. If another task fails, the rest goes on. The exit code is 1 in both cases.
 - **`lunette check` compiles every file, and refuses names that nobody declared**, such as `tiem.sleep`. For that it puts a `global` declaration of all that Lunette provides in front of each file; the compiler of Lua 5.5 does the rest. It finds the first such name of each file. Global variables of the app are written `_G.name`. At run time all of Lua's rules for globals stay as they are.
 
-A turn may take 2 seconds, and after 10 the process ends. Lua may hold 256 MB. An app that does nothing starts and ends in 12 ms on the development PC.
+A turn may take 2 seconds, and after 10 the process ends. Lua may hold 256 MB. An app that does nothing starts and ends in 20 ms on the development PC, 8 of them for the libraries of Windows that the modules need.
+
+## System
+
+`src/modules` has a file for each module. All that can wait does so on another thread, in a `Job`: it owns an arena with copies of the arguments, whatever it finds out, and the first error. An event tells it that nobody waits any more.
+
+Who grants something should know what it covers. So these rules are strict, and the tests attack them:
+
+**Files.**
+- A path starts with a drive, a server, or a name such as `documents`. There is no current folder, and `..` is refused.
+- It is checked twice: its text before anything is opened, so that nobody learns whether a file outside exists, and then the real path of what was opened, because links can lead anywhere.
+- To create, move or delete something, its folder is opened first and stays open. Nobody can replace it meanwhile.
+- `write` fills a new file, which then takes the place of the old one. The new one has the permissions of its folder.
+- An app can always use `data`, which is `%LOCALAPPDATA%\Lunette\<name>`, and read its own folder. Apps with the same name share `data`, until packages have an identity in milestone 6.
+- A hard link to a file elsewhere counts as a file of the folder. Creating one needs rights on both sides.
+
+**Processes.**
+- A name is found only in the folders of `PATH`. Windows itself would look in the current folder first.
+- Each argument arrives as it is. Batch files are refused, since `cmd` would read the arguments by rules of its own.
+- The program and all that it starts end when the task is closed or its time is over. It inherits its three pipes and nothing else.
+- Whoever may run `cmd` or `powershell` may do everything. No list of files can change that before milestone 6.
+
+**Web**, with WinHTTP of Windows, so there is no other library to keep up to date.
+- An entry without `http://` allows only encrypted connections.
+- Redirects are followed here and not by WinHTTP, because every host has to be listed. Headers other than `Accept`, `Accept-Language` and `User-Agent` do not travel to another origin, and nothing goes from https to http.
+- There are no cookies, and the name and password of the Windows user are never sent.
+- A host is granted by its name. What address the name leads to is not checked, so an owner of a listed host can point it at this PC.
+
+**Pipes.** The other program learns who the user is but cannot act as them. A line can have 4 MB.
+
+**Clipboard, power, notifications.** Windows ties the clipboard to a window, so each access has a hidden one on its thread. Shutting down never forces programs to end. The first notification of an app enters its name in the registry, or Windows would not show it. Nothing removes that yet.
 
 ## Time limits
 
@@ -122,7 +156,7 @@ end
 - Tasks that become ready during a turn run in the next one. So those that never rest cannot keep timers and workers waiting.
 - Tasks change only where they wait. But `n = n + task:wait()` reads `n` before it waits, so a change by another task in the meantime is lost.
 
-A module describes what it waits for as an `Operation`: `work` on a thread of the pool of Windows, `finish` on the main thread, `cancel`, `destroy`. It copies what it needs from the arguments. When an app closes, it cancels all operations and waits for them, because their code may still use its objects. So `work` without a `cancel` must be short.
+Most modules use a `Job` for this, see [System](#system). Below it, a module describes what it waits for as an `Operation`: `work` on a thread of the pool of Windows, `finish` on the main thread, `cancel`, `destroy`. It copies what it needs from the arguments. When an app closes, it cancels all operations and waits for them, because their code may still use its objects. So `work` without a `cancel` must be short.
 
 Timers use time without sleep, as the time limits do. A second of waiting costs no processor time.
 
@@ -187,6 +221,7 @@ To be confirmed in milestone 0, then enforced by a benchmark as in brim.
 - **Lua 5.5**: `lua_pushexternalstring`. brim and termica use 5.4.7, which does not have it.
 - **`zig build`**: the recipe for SDL exists there. Zig has no AddressSanitizer for Windows, so those tests use LLVM Clang, as in brim.
 - **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input.
+- **WinHTTP** and the Windows Runtime: they come with Windows, and are updated with it.
 - **tomlc17** for `app.toml`: termica uses it already, and it reports lines, limits its depth and checks UTF-8.
 
 ## Where things come from

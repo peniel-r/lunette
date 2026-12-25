@@ -30,8 +30,8 @@ Done when no hostile script can hang or crash it, and opening and closing an app
 
 ## 2 System
 
-- [ ] Files, processes, HTTP, clipboard, power, monitors, notifications
-- [ ] Control WMStack and other programs over named pipes
+- [x] Files, processes, HTTP, clipboard, power, monitors, notifications
+- [x] Control WMStack and other programs over named pipes: `examples/wmstack`
 
 Done when everything that waits is asynchronous, and every refusal names the capability that is missing.
 

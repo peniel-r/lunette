@@ -195,6 +195,9 @@ static HostStatus end(Host *host, lua_State *L, int status) {
             lua_gc(L, LUA_GCCOLLECT);
             host->refused = false;
         }
+        if (lua_gc(L, LUA_GCISRUNNING) == 0) { // An error jumped over the end of something that had stopped it
+            lua_gc(L, LUA_GCRESTART);
+        }
         atomic_store(&host->started, 0); // Before the rest: from here on the watchdog changes nothing
         host->stopped = false;
         if (atomic_exchange(&host->timed_out, false)) {

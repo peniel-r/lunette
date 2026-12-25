@@ -15,23 +15,54 @@ typedef enum {
     VALUE_INTEGER,
     VALUE_NUMBER,
     VALUE_TEXT,
-    VALUE_BLOCK, // Only a result: `text` from malloc with a zero after it. Lua takes it over without a copy
+    VALUE_BLOCK,  // Only a result: text that Lua takes over without a copy
+    VALUE_RECORD, // A table with the fields of a RecordType, in their order
+    VALUE_LIST,
+    VALUE_MAP, // A table with texts as keys: key, value, key, value
     VALUE_OBJECT,
     VALUE_FUNCTION, // These two only for functions that `bind` provides
     VALUE_ANY,
 } ValueKind;
 
-typedef struct {
+typedef struct Value {
     ValueKind kind;
     union {
         bool    boolean;
         int64_t integer;
         double  number;
-        Text    text;   // An argument is valid until the function returns
-        void   *object; // Never nullptr in an argument
-        Handle  handle; // In a result
+        Text    text; // An argument is valid until the function returns
+        struct {
+            char **owner; // Points to a block from malloc with a zero after `length` bytes. nullptr once Lua has it
+            size_t length;
+        } block;
+        struct {
+            struct Value *items;
+            size_t        count;
+        } list;        // Also of records and maps
+        void  *object; // Never nullptr in an argument
+        Handle handle; // In a result
     };
 } Value;
+
+static inline Value value_boolean(bool value) {
+    return (Value){ .kind = VALUE_BOOLEAN, .boolean = value };
+}
+
+static inline Value value_integer(int64_t value) {
+    return (Value){ .kind = VALUE_INTEGER, .integer = value };
+}
+
+static inline Value value_number(double value) {
+    return (Value){ .kind = VALUE_NUMBER, .number = value };
+}
+
+static inline Value value_text(Text value) {
+    return (Value){ .kind = VALUE_TEXT, .text = value };
+}
+
+static inline Value value_list(ValueKind kind, Value *items, size_t count) {
+    return (Value){ .kind = kind, .list = { items, count } };
+}
 
 struct Call {
     App       *app;
@@ -52,18 +83,35 @@ typedef struct {
     const char *name;              // "open", or "Sound:play" for a method
     CallStatus (*run)(Call *call); // nullptr: `bind` provides it
     // "path: string, speed?: number". Types: boolean, integer, number, string, function, any, and the module's own.
-    // "...: any" at the end takes any others
+    // "string[]" is a list, and "string{}" a table with texts as keys. "...: any" at the end takes any others
     const char *parameters;
     // "", "Sound", "string?" when it can be nil. With "| error" it can fail; only "error" gives true. With "later" in
     // front it waits, and needs a task
     const char *result;
-    const char *capability; // nullptr: none
+    const char *capability; // nullptr: none, or the function checks a Scope by itself
     const char *help;       // One sentence
 } Function;
 
+// A table with fixed fields. A field that is not in the description is an error, because it is a typing error
+typedef struct {
+    const char *name;
+    const char *fields; // As the parameters of a function, but any of them can be optional
+    const char *help;
+} RecordType;
+
+// A capability that can be limited: app.toml has a list instead of `true`, such as folders
+typedef struct {
+    const char *name;
+    // Whether this can be in the list. Fills the message of the error if not
+    bool (*check)(Text value, Error *error);
+    const char *help; // What the list may have
+} Scope;
+
 typedef struct Module {
     const char              *name, *help;
-    const ObjectType *const *types; // Ends with nullptr
+    const ObjectType *const *types;   // Ends with nullptr
+    const RecordType        *records; // Ends with one without a name
+    const Scope             *scopes;  // As well
     const Function          *functions;
     size_t                   function_count;
 } Module;
@@ -83,12 +131,29 @@ CallStatus call_return_object(Call *call, const ObjectType *type, void *object);
 
 // ---- For the layers that read descriptions
 
+typedef struct Record Record;
+
 typedef struct {
     Text              name;
     ValueKind         kind;
-    const ObjectType *type; // For VALUE_OBJECT
+    ValueKind         item;   // Of a list or map
+    const ObjectType *type;   // For VALUE_OBJECT, also as an item
+    const Record     *record; // For VALUE_RECORD, also as an item
     bool              optional;
 } Parameter;
+
+struct Record {
+    const RecordType *type;
+    Parameter        *fields;
+    int               count;
+    Record           *next;
+};
+
+// The records that were read so far, so that each is read once, and can contain itself
+typedef struct {
+    Arena  *arena;
+    Record *first;
+} Records;
 
 typedef struct {
     Text      name;                       // Without the type
@@ -101,8 +166,14 @@ typedef struct {
 } Signature;
 
 // False if the description is wrong
-[[nodiscard]] bool signature_parse(const Module *module, const Function *function, Signature *signature, Error *error);
+[[nodiscard]] bool signature_parse(const Module *module, const Function *function, Records *records,
+                                   Signature *signature, Error *error);
+[[nodiscard]] bool record_parse(const Module *module, const RecordType *type, Records *records, const Record **record,
+                                Error *error);
 
-const char *parameter_type_name(const Parameter *parameter);
+// "integer", or "string[]". The text is in `buffer` or a constant
+const char *parameter_type_name(const Parameter *parameter, char buffer[static 64]);
+// Of one item of a list or map
+Parameter parameter_item(const Parameter *parameter);
 
 #endif

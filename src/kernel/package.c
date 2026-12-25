@@ -17,7 +17,8 @@ typedef struct {
     Package             *package;
     const Module *const *modules;
     size_t               count;
-    const char         **capabilities;
+    Arena               *arena;
+    Grant               *grants;
     Error               *error;
 } Reading;
 
@@ -34,25 +35,42 @@ static bool is_app_name(Text name) {
     return ok;
 }
 
-static bool read_name(const Reading *reading, Arena *arena, toml_datum_t value) {
-    Text name = value.type == TOML_STRING ? (Text){ value.u.str.ptr, (size_t)value.u.str.len } : (Text){};
+static Text text_in(toml_datum_t value) {
+    return value.type == TOML_STRING ? (Text){ value.u.str.ptr, (size_t)value.u.str.len } : (Text){};
+}
+
+// With a zero after it. `data` is nullptr without memory
+static Text copy(const Reading *reading, Text text) {
+    char *data = arena_push(reading->arena, text.length + 1, 1);
+    if (data == nullptr) {
+        no_memory(reading->error);
+    } else if (text.length > 0) {
+        memcpy(data, text.data, text.length);
+    }
+    return (Text){ data, text.length };
+}
+
+static bool read_name(const Reading *reading, toml_datum_t value) {
+    Text name = text_in(value);
     if (!is_app_name(name)) {
         return error_set(
             reading->error, "invalid", MANIFEST,
             "(line %d) name must be at most %zu lowercase letters, digits, - and _, and start with a letter",
             value.lineno, LETTERS_MAX);
     }
-    char *copy = arena_push(arena, name.length + 1, 1);
-    if (copy == nullptr) {
-        return no_memory(reading->error);
-    }
-    memcpy(copy, name.data, name.length);
-    reading->package->name = copy;
-    return true;
+    reading->package->name = copy(reading, name).data;
+    return reading->package->name != nullptr;
 }
 
 // The constant of the module, always the same one for the same capability
 static const char *find_capability(const Reading *reading, Text name) {
+    for (size_t i = 0; i < reading->count; i++) {
+        for (const Scope *scope = reading->modules[i]->scopes; scope != nullptr && scope->name != nullptr; scope++) {
+            if (text_equals(name, scope->name)) {
+                return scope->name;
+            }
+        }
+    }
     for (size_t i = 0; i < reading->count; i++) {
         for (size_t j = 0; j < reading->modules[i]->function_count; j++) {
             const char *capability = reading->modules[i]->functions[j].capability;
@@ -64,23 +82,72 @@ static const char *find_capability(const Reading *reading, Text name) {
     return nullptr;
 }
 
+// nullptr: it can only be true or false
+static const Scope *find_scope(const Reading *reading, const char *capability) {
+    for (size_t i = 0; i < reading->count; i++) {
+        for (const Scope *scope = reading->modules[i]->scopes; scope != nullptr && scope->name != nullptr; scope++) {
+            if (strcmp(scope->name, capability) == 0) {
+                return scope;
+            }
+        }
+    }
+    return nullptr;
+}
+
+static bool read_scope(const Reading *reading, const Scope *scope, toml_datum_t list, Grant *grant) {
+    size_t count  = (size_t)list.u.arr.size;
+    Text  *values = arena_push(reading->arena, count * sizeof(Text), alignof(Text));
+    if (values == nullptr) {
+        return no_memory(reading->error);
+    }
+    for (size_t i = 0; i < count; i++) {
+        toml_datum_t value = list.u.arr.elem[i];
+        Text         text  = text_in(value);
+        Error        why   = {};
+        if (text.length == 0 || memchr(text.data, 0, text.length) != nullptr) {
+            return error_set(reading->error, "invalid", MANIFEST, "(line %d) %s must have a list of texts",
+                             value.lineno, scope->name);
+        }
+        if (!scope->check(text, &why)) {
+            return error_set(reading->error, "invalid", MANIFEST, "(line %d) %s: %s", value.lineno, scope->name,
+                             why.message);
+        }
+        values[i] = copy(reading, text);
+        if (values[i].data == nullptr) {
+            return false;
+        }
+    }
+    *grant = (Grant){ .capability = scope->name, .values = values, .count = count };
+    return true;
+}
+
 static bool grant(const Reading *reading, Text name, toml_datum_t value) {
     const char *capability = find_capability(reading, name);
     if (capability == nullptr) {
         return error_set(reading->error, "invalid", MANIFEST, "(line %d) there is no capability '%.*s'", value.lineno,
                          (int)name.length, name.data);
     }
-    if (value.type != TOML_BOOLEAN) {
-        return error_set(reading->error, "invalid", MANIFEST, "(line %d) %s must be true or false", value.lineno,
-                         capability);
+    const Scope *scope = find_scope(reading, capability);
+    Grant        grant = { .capability = capability, .is_all = true };
+    if (scope != nullptr && value.type == TOML_ARRAY) {
+        if (!read_scope(reading, scope, value, &grant)) {
+            return false;
+        }
+    } else if (value.type != TOML_BOOLEAN) {
+        return error_set(reading->error, "invalid", MANIFEST,
+                         scope != nullptr ? "(line %d) %s must be a list, true or false"
+                                          : "(line %d) %s must be true or false",
+                         value.lineno, capability);
     }
     Package *package = reading->package;
-    bool     add     = value.u.boolean;
-    for (size_t i = 0; i < package->capability_count; i++) {
-        add = add && package->capabilities[i] != capability;
+    for (size_t i = 0; i < package->grant_count; i++) {
+        if (package->grants[i].capability == capability) { // 'a.b' and a.b are different names for TOML
+            return error_set(reading->error, "invalid", MANIFEST, "(line %d) %s is there twice", value.lineno,
+                             capability);
+        }
     }
-    if (add) {
-        reading->capabilities[package->capability_count++] = capability;
+    if (value.type == TOML_ARRAY || value.u.boolean) {
+        reading->grants[package->grant_count++] = grant;
     }
     return true;
 }
@@ -110,12 +177,12 @@ static bool read_capabilities(const Reading *reading, toml_datum_t table, Text p
     return true;
 }
 
-static bool read_table(const Reading *reading, Arena *arena, toml_datum_t table) {
+static bool read_table(const Reading *reading, toml_datum_t table) {
     for (int i = 0; i < table.u.tab.size; i++) {
         Text         key   = { table.u.tab.key[i], (size_t)table.u.tab.len[i] };
         toml_datum_t value = table.u.tab.value[i];
         if (text_equals(key, "name")) {
-            if (!read_name(reading, arena, value)) {
+            if (!read_name(reading, value)) {
                 return false;
             }
         } else if (!text_equals(key, "capabilities")) {
@@ -133,17 +200,20 @@ static bool read_table(const Reading *reading, Arena *arena, toml_datum_t table)
 
 bool package_read_manifest(Package *package, Arena *arena, Text text, const Module *const *modules, size_t count,
                            Error *error) {
-    *package             = (Package){};
-    Reading reading      = { .package = package, .modules = modules, .count = count, .error = error };
-    size_t  capabilities = 0;
+    *package        = (Package){};
+    Reading reading = { .package = package, .modules = modules, .count = count, .arena = arena, .error = error };
+    size_t  max     = 0;
     for (size_t i = 0; i < count; i++) {
-        capabilities += modules[i]->function_count;
+        max += modules[i]->function_count;
+        for (const Scope *scope = modules[i]->scopes; scope != nullptr && scope->name != nullptr; scope++) {
+            max++;
+        }
     }
-    reading.capabilities = arena_push(arena, capabilities * sizeof(char *), alignof(char *));
-    if (reading.capabilities == nullptr) {
+    reading.grants = arena_push(arena, max * sizeof(Grant), alignof(Grant));
+    if (reading.grants == nullptr) {
         return no_memory(error);
     }
-    package->capabilities = reading.capabilities;
+    package->grants = reading.grants;
     if (text.length > MANIFEST_MAX) {
         return error_set(error, "too_large", MANIFEST, "it is larger than %zu KB", MANIFEST_MAX / 1024);
     }
@@ -152,7 +222,7 @@ bool package_read_manifest(Package *package, Arena *arena, Text text, const Modu
     toml_set_option(option);
     toml_result_t result = toml_parse(text.length > 0 ? text.data : "", (int)text.length);
     bool          ok     = result.ok || error_set(error, "invalid", MANIFEST, "%s", result.errmsg);
-    ok                   = ok && read_table(&reading, arena, result.toptab);
+    ok                   = ok && read_table(&reading, result.toptab);
     toml_free(result);
     return ok;
 }
@@ -182,6 +252,7 @@ bool package_open(Package *package, Arena *arena, const char *folder, const Modu
     *package = (Package){};
     if (!read_text(arena, folder, MANIFEST, MANIFEST_MAX, &manifest, error) ||
         !package_read_manifest(package, arena, manifest, modules, count, error) ||
+        (package->folder = file_full_path(arena, folder, error)) == nullptr ||
         !file_find(arena, folder, ENDING, FILES_MAX, &paths, &path_count, error)) {
         return false;
     }

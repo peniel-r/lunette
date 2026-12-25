@@ -21,6 +21,7 @@ static const char *code_of(uint32_t os) {
         case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:
         case ERROR_NOT_FOUND:
+        case ERROR_DIRECTORY: // A folder that is missing or a file
             return "not_found";
         case ERROR_ACCESS_DENIED:
             return "denied";
@@ -42,6 +43,8 @@ static const char *code_of(uint32_t os) {
         case WAIT_TIMEOUT:
         case ERROR_TIMEOUT:
             return "timeout";
+        case ERROR_DIR_NOT_EMPTY:
+            return "not_empty";
         case ERROR_BROKEN_PIPE:
         case ERROR_NO_DATA:
         case ERROR_PIPE_NOT_CONNECTED:
