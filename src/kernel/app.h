@@ -4,16 +4,19 @@
 
 #include "base/arena.h"
 #include "kernel/handle.h"
+#include "kernel/loop.h"
 
 typedef struct {
     const char        *name;
     const char *const *capabilities; // What the app may do. The caller keeps the list
     size_t             capability_count;
     Arena              call;               // Temporary memory of the current call from Lua
+    Loop              *loop;               // What it waits for
     Handles            handles;            // Its objects
     size_t             memory, memory_max; // Held by its objects, outside of Lua
 } App;
 
+// app_close is needed also when this fails
 [[nodiscard]] bool app_open(App *app, const char *name, const char *const *capabilities, size_t capability_count);
 void               app_close(App *app); // Close the Lua host first: finalizers of scripts may still use objects
 

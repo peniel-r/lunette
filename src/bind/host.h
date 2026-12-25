@@ -43,6 +43,24 @@ size_t     host_memory(const Host *host);
 // `what` names the call in messages and must live as long as the call. Pushes nothing on failure.
 [[nodiscard]] HostStatus host_call(lua_State *L, const char *what, int arguments, int results);
 
+typedef enum {
+    HOST_FINISHED, // Its results are on its stack
+    HOST_WAITS,    // host_wait was called, by the coroutine or by one that it resumed
+    HOST_YIELDED,  // The script called coroutine.yield where nobody is there to receive it
+} HostRest;
+
+// Goes on with a coroutine, with new limits, not within another call. After an error, closes it and leaves the error on
+// its stack. After HOST_TIMEOUT it must not be used any more
+[[nodiscard]] HostStatus host_resume(Host *host, lua_State *coroutine, const char *what, int arguments, HostRest *rest);
+// Whether every function that called this one can be suspended, up to host_resume
+bool host_can_wait(lua_State *L);
+// `return host_wait(...)` suspends everything up to host_resume, and then goes on with `next`
+int host_wait(lua_State *L, lua_KContext context, lua_KFunction next);
+// Runs what is left of its __close handlers. False, with the error on its stack, if one failed
+bool host_close_coroutine(lua_State *L, lua_State *coroutine);
+// Sets host_error to the message, with the place where the coroutine is
+void host_blame(Host *host, lua_State *coroutine, const char *message);
+
 // Pushes text without copying it. `block` comes from malloc and has a zero after `length` bytes. Lua owns it from now
 // on, also if this raises, and it counts towards the memory limit. For C functions that Lua calls
 void host_push_block(lua_State *L, char *block, size_t length);

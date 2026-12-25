@@ -16,7 +16,7 @@ Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 
 - [x] `base`: arenas that report failure, text views, errors
 - [x] Handles with owner and generation
-- [ ] Scheduler for coroutines, `async`
+- [x] Scheduler for coroutines, `async`, see [DESIGN.md](DESIGN.md#tasks)
 - [x] Descriptors, which produce checks, reference and editor types
 - [x] Capabilities, checked on every call
 - [ ] Capabilities from `app.toml`, with the TOML parser of termica
@@ -24,7 +24,7 @@ Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 - [x] `lunette doc`
 - [ ] `lunette run` and `check`
 - [x] Modules `log` and `buffer`
-- [ ] Module `time`, which needs the scheduler
+- [x] Module `time`
 
 Done when no hostile script can hang or crash it, and opening and closing an app 10,000 times does not add memory.
 

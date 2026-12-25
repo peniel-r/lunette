@@ -154,6 +154,8 @@ static void check_descriptions(void) {
         { "f", "a: string", "string" },
         { "Number:f", " a : integer , b? : Number ", "Number? | error" },
         { "f", "a: boolean, b: number", "error" },
+        { "f", "", "later" },
+        { "f", "", " later  Number? | error" },
     };
     static const char *const WRONG[][3] = {
         { "", "", "" },
@@ -180,6 +182,13 @@ static void check_descriptions(void) {
         { "f", "", "string | nil" },
         { "f", "", "string | error | error" },
         { "f", "", "error | error" },
+        { "f", "", "later later" },
+        { "f", "", "laterstring" },
+        { "f", "...: string", "" },
+        { "f", "...: any, a: string", "" },
+        { "f", "...: any", "" }, // Lua values, although the function belongs to a module
+        { "f", "a: function", "" },
+        { "f", "", "any" },
     };
     Signature signature;
     Error     error;
@@ -270,15 +279,17 @@ static const char *const   GRANTS[] = { "other", "test.granted" };
 static const Module *const ALL[]    = { &TEST_MODULE, &BUFFER_MODULE, &LOG_MODULE };
 
 typedef struct {
-    App   app;
-    Host *host;
+    App       app;
+    Host     *host;
+    Scheduler scheduler;
 } Running;
 
 static bool start(Running *running) {
     Error error   = {};
     running->host = nullptr;
-    bool ok       = app_open(&running->app, "test", GRANTS, 2) && (running->host = host_create(&LIMITS)) != nullptr &&
-                    bind_modules(running->host, &running->app, ALL, 3, &error);
+    bool ok       = app_open(&running->app, "test", GRANTS, 2) && (running->host = host_create(&LIMITS)) != nullptr;
+    scheduler_open(&running->scheduler, running->host, &running->app);
+    ok = ok && bind_modules(&running->scheduler, ALL, 3, &error);
     if (!ok) {
         printf("FAIL  start: %s\n", error.message);
     }
@@ -433,7 +444,8 @@ static void check_low_memory(void) {
         Error   error   = {};
         ok              = ok && app_open(&running.app, "test", GRANTS, 2);
         running.host    = host_create(&(HostLimits){ .memory_max = memory, .soft_ms = 10'000, .hard_ms = 20'000 });
-        if (running.host != nullptr && bind_modules(running.host, &running.app, ALL, 3, &error)) {
+        scheduler_open(&running.scheduler, running.host, &running.app);
+        if (running.host != nullptr && bind_modules(&running.scheduler, ALL, 3, &error)) {
             HostStatus status = run(&running, "for i = 1, 50 do local b = buffer.new('u8', 9) b:set(1, 1) b:bytes()\n"
                                               "test.fail() test.echo(('x'):rep(2000)) test.block() end");
             ok                = ok && status != HOST_TIMEOUT && running.app.call.used == 0;
@@ -455,15 +467,20 @@ static void check_bad_modules(void) {
     static const Function    TWICE[]    = { { "f", do_nothing, "", "", nullptr, "." },
                                             { "f", do_nothing, "", "", nullptr, "." } };
     static const Function    WRONG[]    = { { "f", do_nothing, "a: what", "", nullptr, "." } };
+    static const Function    EMPTY[]    = { { "f", nullptr, "", "", nullptr, "." } };
     const Module             bad[]      = { { .name = "bad", .functions = TWICE, .function_count = 2 },
-                                            { .name = "bad", .functions = WRONG, .function_count = 1 } };
-    static const char *const EXPECTED[] = { "bad.f is described twice", "bad.f has a wrong description" };
-    for (size_t i = 0; i < 2; i++) {
-        App   app;
-        Error error = {};
-        Host *host  = host_create(&LIMITS);
-        bool  ok    = app_open(&app, "test", nullptr, 0) &&
-                      !bind_modules(host, &app, (const Module *const[]){ &bad[i] }, 1, &error);
+                                            { .name = "bad", .functions = WRONG, .function_count = 1 },
+                                            { .name = "bad", .functions = EMPTY, .function_count = 1 } };
+    static const char *const EXPECTED[] = { "bad.f is described twice", "bad.f has a wrong description",
+                                            "bad.f does nothing" };
+    for (size_t i = 0; i < 3; i++) {
+        App       app;
+        Error     error = {};
+        Host     *host  = host_create(&LIMITS);
+        bool      ok    = app_open(&app, "test", nullptr, 0);
+        Scheduler scheduler;
+        scheduler_open(&scheduler, host, &app);
+        ok = ok && !bind_modules(&scheduler, (const Module *const[]){ &bad[i] }, 1, &error);
         check(ok && strcmp(error.message, EXPECTED[i]) == 0, EXPECTED[i], error.message);
         host_destroy(host);
         app_close(&app);
@@ -472,20 +489,16 @@ static void check_bad_modules(void) {
 
 static void check_app_cycles(void) {
     constexpr int COUNT  = HAS_ASAN ? 500 : 10'000;
-    size_t        before = 0;
+    Growth        growth = {};
     bool          ok     = true;
     for (int i = 0; i < COUNT && ok; i++) {
         Running running;
         ok = start(&running) && run(&running, "x = buffer.new('u8', 1000) coroutine.wrap(function() y = buffer.new("
                                               "'f32', 10) coroutine.yield() end)() test.echo('x')") == HOST_OK;
         stop(&running);
-        before = i == COUNT / 2 ? private_bytes() : before;
+        growth_note(&growth, i, COUNT);
     }
-    long long growth = (long long)private_bytes() - (long long)before;
-    char      detail[100], text[100];
-    snprintf(text, sizeof(text), "%d apps leave nothing behind", COUNT);
-    snprintf(detail, sizeof(detail), "%lld KB more after the second half", growth / 1024);
-    check(ok && (growth < 512 * 1024 || HAS_ASAN), text, detail);
+    growth_check(&growth, ok, COUNT, "apps");
 }
 
 int main(void) {

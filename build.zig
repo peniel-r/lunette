@@ -16,25 +16,32 @@ const lua_sources: []const []const u8 = &.{
 const lunette_sources: []const []const u8 = &.{
     "src/base/arena.c",
     "src/base/error.c",
+    "src/base/log.c",
     "src/kernel/app.c",
     "src/kernel/handle.c",
+    "src/kernel/loop.c",
     "src/kernel/module.c",
     "src/kernel/reference.c",
     "src/bind/bind.c",
     "src/bind/host.c",
+    "src/bind/scheduler.c",
     "src/modules/buffer.c",
     "src/modules/log.c",
+    "src/modules/time.c",
 };
 const lunette_headers: []const []const u8 = &.{
     "src/base/arena.h",
     "src/base/error.h",
+    "src/base/log.h",
     "src/base/text.h",
     "src/kernel/app.h",
     "src/kernel/handle.h",
+    "src/kernel/loop.h",
     "src/kernel/module.h",
     "src/kernel/reference.h",
     "src/bind/bind.h",
     "src/bind/host.h",
+    "src/bind/scheduler.h",
     "src/modules/modules.h",
     "tests/test.h",
 };
@@ -80,7 +87,7 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    for ([_][]const u8{ "host", "kernel" }) |name| {
+    for ([_][]const u8{ "host", "kernel", "task" }) |name| {
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
         const exe = b.addExecutable(.{
             .name = b.fmt("{s}-test", .{name}),

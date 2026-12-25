@@ -10,10 +10,11 @@ A runtime, not a Windows service: services run in session 0, where there is no d
 
 ```text
  app        Lua, and app.toml with its capabilities
- prelude    async and helpers for forms, in Lua         → bind
- bind       the only layer that knows lua.h             → kernel, modules
+ prelude    helpers for forms, in Lua                   → bind
+ bind       the only layer that knows lua.h: limits,
+            tasks, checks of every call                 → kernel, modules
  kernel     life of an app, handles, capabilities,
-            scheduler, limits                           → platform, base
+            loop for timers and workers                 → platform, base
  modules    ui, gpu, audio, input, fs, process, net,
             system, device                              → kernel, platform, base
  render     Direct2D behind a C interface               → nothing
@@ -45,7 +46,7 @@ Arenas reserve address space and commit it as they grow, so pointers stay valid.
 
 **Zero copy.** `buffer` is memory outside of Lua with typed views, for pixels, samples and vertices. A view of memory that belongs to the GPU or to a callback is valid only for that frame or callback; its generation number makes later use an error. Long text from files can reach Lua through `lua_pushexternalstring` of Lua 5.5 without a copy. Copying is right wherever the owner is unclear.
 
-**Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the coroutine. Workers never touch Lua. The audio thread reads from a ring buffer and never waits for Lua.
+**Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the task. Workers never touch Lua. See [Tasks](#tasks). The audio thread reads from a ring buffer and never waits for Lua.
 
 **Descriptors.** A module lists its functions in a table: name, function, parameters, result, capability, one sentence. The table produces the checks at run time, `docs/reference.md`, and `docs/types.lua` for editors. There is no second place to forget: `zig build docs` writes both files, and the tests fail when they are out of date.
 
@@ -57,6 +58,7 @@ static const Function FUNCTIONS[] = {
 ```
 
 Checks are strict: `"10"` is no number, and an argument too many is an error. A function whose result says `error` can fail, and then gives `nil` and the error. If it fails with `no_memory`, `bind` collects garbage and calls it a second time, since Lua does not see the memory that its garbage holds in objects. So such a function must not have changed anything by then.
+
 **Capabilities.** `app.toml` lists what an app may do; everything else fails with an error that names the capability. Paths are checked on the opened file, not on their text, so links cannot lead out of a folder. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
 
 ## Time limits
@@ -81,8 +83,31 @@ The clock is real time without the time the PC sleeps. So a module must not wait
 
 The collector runs in generational mode. In its usual mode Lua 5.5.1 falls behind when garbage has finalizers, as all our objects do: a loop that dropped 1.5 million objects reached 38 MB, and stays below 0.1 MB now.
 
-## Calls
+## Tasks
 
+All code of an app runs in tasks, which are coroutines that take turns. `src/bind/scheduler.c` runs them, `src/kernel/loop.c` knows what they wait for, `tests/task_test.c` attacks both.
+
+```lua
+local function limit(seconds, task)
+    local timer <close> = async.start(function() time.sleep(seconds) task:close() end)
+    return task:wait()
+end
+```
+
+- **Waiting looks like a call.** A function whose result says `later` suspends the task until its operation has ended. Coroutines that a script makes itself, `pcall` and iterators may lie in between: ours pass the waiting on to the task. It is refused where Lua cannot suspend C: in `table.sort`, `string.gsub`, message handlers, finalizers, and `__close` while a task is being closed.
+- **Each turn has limits of its own**, so a slow task is stopped and the others go on. Waiting does not count.
+- **No error gets lost.** If nobody waits for a task that fails, the log has the error. `wait` raises it again.
+- **Closing ends a task where it waits**, runs its `__close` handlers, also those of coroutines in it, and cancels its operation. A task that closes itself ends when it waits next.
+- **Nobody else can go on with a waiting coroutine.** `coroutine.resume` and `close` refuse it, and the coroutine of a task: it would continue with the result of something else. The host marks these coroutines in the lowest bit of the pointer that Lua keeps for each.
+- **Tasks cannot wait in circles.** Each waits for one thing at most, so `wait` follows the chain and refuses.
+- Tasks that become ready during a turn run in the next one. So those that never rest cannot keep timers and workers waiting.
+- Tasks change only where they wait. But `n = n + task:wait()` reads `n` before it waits, so a change by another task in the meantime is lost.
+
+A module describes what it waits for as an `Operation`: `work` on a thread of the pool of Windows, `finish` on the main thread, `cancel`, `destroy`. It copies what it needs from the arguments. When an app closes, it cancels all operations and waits for them, because their code may still use its objects. So `work` without a `cancel` must be short.
+
+Timers use time without sleep, as the time limits do. A second of waiting costs no processor time.
+
+## Calls
 `spikes/calls` measures them on the development PC, with every check of a descriptor: capability, number and types of arguments, handle with generation.
 
 | | |
@@ -96,7 +121,10 @@ The collector runs in generational mode. In its usual mode Lua 5.5.1 falls behin
 | A host: private memory, time to create | 53 KB, 0.1 ms |
 | 4 MB of text to Lua: copied, without a copy | 1.4 ms, 3 µs |
 
+A turn is dearer: `time.sleep(0)` takes 2.0 µs, starting a task and waiting for it 3.0 µs, on the same PC with everything built by `zig cc -O3`. Most of it is Lua itself: `coroutine.yield` and going on take 1.7 µs there. A sleeping task needs 1.3 KB.
+
 With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 80 ns. So checks are not worth avoiding. Text without a copy is worth it for megabytes; at 64 KB there is no clear difference.
+
 ## Drawing
 
 **Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver.

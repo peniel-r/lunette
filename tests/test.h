@@ -26,6 +26,27 @@ static inline size_t private_bytes(void) {
     return memory.PrivateUsage;
 }
 
+// Whether memory grows while something is repeated. Single moments differ by the 500 KB of one block of the heap, so
+// this compares the lowest values of the second and the last quarter
+typedef struct {
+    size_t early, late;
+} Growth;
+
+static inline void growth_note(Growth *growth, int i, int count) {
+    size_t *lowest = i / (count / 4) == 1 ? &growth->early : i / (count / 4) == 3 ? &growth->late : nullptr;
+    if (lowest != nullptr && i % 10 == 0) {
+        size_t now = private_bytes();
+        *lowest    = *lowest == 0 || now < *lowest ? now : *lowest;
+    }
+}
+
+static inline void growth_check(const Growth *growth, bool ok, int count, const char *what) {
+    long long kb = ((long long)growth->late - (long long)growth->early) / 1024;
+    char      text[100];
+    snprintf(text, sizeof(text), "%d %s leave nothing behind (%lld KB)", count, what, kb);
+    check(ok && (kb < 256 || HAS_ASAN), text, "they do"); // AddressSanitizer keeps what was freed
+}
+
 static inline int test_end(void) {
     printf("%s\n", g_failures == 0 ? "OK" : "FAILED");
     return g_failures != 0;

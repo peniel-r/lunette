@@ -7,6 +7,26 @@
 ---@field message string
 ---@field os integer The number from Windows, or 0
 
+---Tasks, which take turns. While one waits, others run.
+async = {}
+
+---@class Task
+local Task = {}
+
+---Closes it. Closing it again does nothing.
+function Task:close() end
+
+---Runs a function as a task of its own, from the next turn on, with these arguments. It goes on also if nobody keeps the task. `close()` ends it where it waits.
+---@param run function
+---@param ... any
+---@return Task
+function async.start(run, ...) end
+
+---Gives what its function returned. Raises its error if it failed, or an error if it was closed.
+---@async
+---@return any?
+function Task:wait() end
+
 ---Memory outside of Lua, for pixels, samples and vertices.
 buffer = {}
 
@@ -64,3 +84,19 @@ function log.warn(message) end
 ---Logs something that failed.
 ---@param message string
 function log.error(message) end
+
+---Waiting and measuring.
+time = {}
+
+---Waits at least this long. Windows adds up to 16 ms.
+---@async
+---@param seconds number
+function time.sleep(seconds) end
+
+---Seconds since some moment in the past. Never goes back, so it is right for measuring.
+---@return number
+function time.now() end
+
+---Seconds since 1970, by the clock of the PC, which can be changed.
+---@return number
+function time.unix() end

@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <windows.h>
 
 static CallStatus fail(Call *call, CallStatus status, const char *code, const char *op, const char *format,
                        va_list arguments) {
@@ -33,6 +34,23 @@ CallStatus call_misuse(Call *call, const char *format, ...) {
     return status;
 }
 
+CallStatus call_wait(Call *call, Operation *operation) {
+    if (operation == nullptr) {
+        return call_fail(call, "no_memory", "wait", "no memory to wait");
+    }
+    call->operation = operation;
+    return CALL_WAITS;
+}
+
+CallStatus call_work(Call *call, Operation *operation) {
+    if (operation != nullptr && !loop_start(call->app->loop, operation)) {
+        uint32_t os = GetLastError();
+        operation->destroy(operation);
+        return call_fail_os(call, "start", os);
+    }
+    return call_wait(call, operation);
+}
+
 CallStatus call_return_object(Call *call, const ObjectType *type, void *object) {
     if (!handles_add(&call->app->handles, type, object, &call->result.handle)) {
         type->destroy(object);
@@ -47,9 +65,8 @@ CallStatus call_return_object(Call *call, const ObjectType *type, void *object) 
 static const struct {
     const char *name;
     ValueKind   kind;
-} KINDS[] = {
-    { "boolean", VALUE_BOOLEAN }, { "integer", VALUE_INTEGER }, { "number", VALUE_NUMBER }, { "string", VALUE_TEXT }
-};
+} KINDS[] = { { "boolean", VALUE_BOOLEAN }, { "integer", VALUE_INTEGER },   { "number", VALUE_NUMBER },
+              { "string", VALUE_TEXT },     { "function", VALUE_FUNCTION }, { "any", VALUE_ANY } };
 
 const char *parameter_type_name(const Parameter *parameter) {
     for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++) {
@@ -104,6 +121,11 @@ static bool parse_parameters(const Module *module, const Function *function, Sig
         Parameter *parameter = &signature->parameters[signature->count];
         parameter->name      = text_cut(&type, ':');
         parameter->optional  = cut_question_mark(&parameter->name);
+        if (text_equals(parameter->name, "...") && !parameter->optional) {
+            *parameter             = (Parameter){};
+            signature->is_variadic = true;
+            return text_equals(text_trim(type), "any") && !comma;
+        }
         if (!is_name(parameter->name) || !find_type(module, text_trim(type), parameter) ||
             (signature->count > 0 && parameter[-1].optional && !parameter->optional)) {
             return false;
@@ -114,7 +136,11 @@ static bool parse_parameters(const Module *module, const Function *function, Sig
 }
 
 static bool parse_result(const Module *module, const Function *function, Signature *signature) {
-    Text rest = text_of(function->result);
+    Text rest = text_trim(text_of(function->result)), after = rest;
+    if (text_equals(text_cut(&after, ' '), "later")) {
+        signature->waits = true;
+        rest             = text_trim(after);
+    }
     Text type = text_cut(&rest, '|');
     Text more = text_trim(rest);
     if (strchr(function->result, '|') != nullptr && !text_equals(more, "error")) {
@@ -142,7 +168,13 @@ bool signature_parse(const Module *module, const Function *function, Signature *
         ok = find_type(module, type, &signature->parameters[0]) && signature->parameters[0].kind == VALUE_OBJECT;
     }
     signature->name = name;
-    ok              = ok && is_name(name) && function->run != nullptr && function->help[0] != 0 &&
-                      parse_parameters(module, function, signature) && parse_result(module, function, signature);
+    ok              = ok && is_name(name) && function->help[0] != 0 && parse_parameters(module, function, signature) &&
+                      parse_result(module, function, signature);
+    // Modules never see Lua, so they cannot do anything with its values
+    bool has_lua = signature->is_variadic || signature->result.kind >= VALUE_FUNCTION;
+    for (int i = 0; i < signature->count; i++) {
+        has_lua = has_lua || signature->parameters[i].kind >= VALUE_FUNCTION;
+    }
+    ok = ok && !(has_lua && function->run != nullptr);
     return ok || error_set(error, "invalid", "describe", "%s.%s has a wrong description", module->name, function->name);
 }

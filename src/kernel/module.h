@@ -17,6 +17,8 @@ typedef enum {
     VALUE_TEXT,
     VALUE_BLOCK, // Only a result: `text` from malloc with a zero after it. Lua takes it over without a copy
     VALUE_OBJECT,
+    VALUE_FUNCTION, // These two only for functions that `bind` provides
+    VALUE_ANY,
 } ValueKind;
 
 typedef struct {
@@ -31,25 +33,29 @@ typedef struct {
     };
 } Value;
 
-typedef struct {
-    App  *app;
-    Value arguments[PARAMETERS_MAX]; // For a method, the first one is the object
-    Value result;
-    Error error;
-} Call;
+struct Call {
+    App       *app;
+    Value      arguments[PARAMETERS_MAX]; // For a method, the first one is the object
+    Value      result;
+    Error      error;
+    Operation *operation;
+};
 
-typedef enum {
+enum CallStatus : int {
     CALL_OK,
+    CALL_WAITS,  // From call_wait and call_work
     CALL_FAILED, // `error` says why. Lua gets nil and the error
     CALL_MISUSE, // The program is wrong. Raises `error.message` in Lua
-} CallStatus;
+};
 
 typedef struct {
-    const char *name; // "open", or "Sound:play" for a method
-    CallStatus (*run)(Call *call);
-    // "path: string, speed?: number". Types: boolean, integer, number, string, and the module's own
+    const char *name;              // "open", or "Sound:play" for a method
+    CallStatus (*run)(Call *call); // nullptr: `bind` provides it
+    // "path: string, speed?: number". Types: boolean, integer, number, string, function, any, and the module's own.
+    // "...: any" at the end takes any others
     const char *parameters;
-    // "", "Sound", "string?" when it can be nil. With "| error" it can fail; only "error" gives true
+    // "", "Sound", "string?" when it can be nil. With "| error" it can fail; only "error" gives true. With "later" in
+    // front it waits, and needs a task
     const char *result;
     const char *capability; // nullptr: none
     const char *help;       // One sentence
@@ -67,6 +73,11 @@ typedef struct {
                                                    ...);
 CallStatus                               call_fail_os(Call *call, const char *op, uint32_t os);
 [[gnu::format(printf, 2, 3)]] CallStatus call_misuse(Call *call, const char *format, ...);
+// The script goes on when the operation has ended, and other tasks run until then. The arguments are gone by then, so
+// the operation needs copies. nullptr: there was no memory for it
+CallStatus call_wait(Call *call, Operation *operation);
+// The same, and runs its `work` on another thread
+CallStatus call_work(Call *call, Operation *operation);
 // Hands the object to the app. If that fails, destroys it
 CallStatus call_return_object(Call *call, const ObjectType *type, void *object);
 
@@ -84,8 +95,9 @@ typedef struct {
     bool      is_method;                  // Then the first parameter is "self"
     Parameter parameters[PARAMETERS_MAX]; // Optional ones come last
     int       count;
-    Parameter result; // Without a name
-    bool      can_fail;
+    bool      is_variadic; // Any others may follow
+    Parameter result;      // Without a name
+    bool      can_fail, waits;
 } Signature;
 
 // False if the description is wrong

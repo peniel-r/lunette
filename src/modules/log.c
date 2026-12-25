@@ -1,15 +1,8 @@
 #include "modules/modules.h"
-
-#include <stdio.h>
+#include "base/log.h"
 
 static CallStatus write_line(const Call *call, const char *level) {
-    Text message = call->arguments[0].text;
-    fprintf(stderr, "[%s] %s: ", call->app->name, level);
-    for (size_t i = 0; i < message.length; i++) { // One message is one line, and cannot send commands to a terminal
-        unsigned char c = (unsigned char)message.data[i];
-        fputc(c < ' ' && c != '\t' ? ' ' : c == 0x7F ? ' ' : c, stderr);
-    }
-    fputc('\n', stderr);
+    log_write(call->app->name, level, call->arguments[0].text);
     return CALL_OK;
 }
 

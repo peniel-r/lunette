@@ -3,12 +3,14 @@
 #define LUNETTE_BIND_H
 
 #include "bind/host.h"
+#include "bind/scheduler.h"
 #include "kernel/module.h"
 
-// Each module becomes a global table. The app must outlive the host
-[[nodiscard]] bool bind_modules(Host *host, App *app, const Module *const *modules, size_t count, Error *error);
+// Each module becomes a global table of the scheduler's host
+[[nodiscard]] bool bind_modules(Scheduler *scheduler, const Module *const *modules, size_t count, Error *error);
 
-// host_call for everything that may use modules: frees their temporary memory, also after an error
+// host_call for everything that may use modules: frees their temporary memory, also after an error. Functions that wait
+// fail in it. Tasks do not need this
 [[nodiscard]] HostStatus bind_call(lua_State *L, App *app, const char *what, int arguments, int results);
 
 #endif

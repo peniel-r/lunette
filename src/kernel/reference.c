@@ -31,9 +31,13 @@ static void write_function(FILE *file, const Module *module, const Function *fun
         write_text(file, parameter->name);
         fprintf(file, "%s: %s", parameter->optional ? "?" : "", parameter_type_name(parameter));
     }
+    if (signature->is_variadic) {
+        fputs(signature->count > first(signature) ? ", ...: any" : "...: any", file);
+    }
     fputs(")`", file);
     write_result(file, signature);
     fprintf(file, "\n\n%s", function->help);
+    fputs(signature->waits ? " Waits." : "", file);
     if (function->capability != nullptr) {
         fprintf(file, " Needs `%s`.", function->capability);
     }
@@ -42,7 +46,8 @@ static void write_function(FILE *file, const Module *module, const Function *fun
 
 bool reference_write_markdown(FILE *file, const Module *const *modules, size_t count, Error *error) {
     fputs("# Reference\n\nWritten by `lunette doc reference`. Every object also has `close()` and works with "
-          "`<close>`.\n",
+          "`<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in "
+          "`table.sort`, `string.gsub` or a finalizer.\n",
           file);
     for (size_t i = 0; i < count; i++) {
         fprintf(file, "\n## %s\n\n%s\n", modules[i]->name, modules[i]->help);
@@ -59,7 +64,7 @@ bool reference_write_markdown(FILE *file, const Module *const *modules, size_t c
 
 static void write_typed_function(FILE *file, const Module *module, const Function *function,
                                  const Signature *signature) {
-    fprintf(file, "\n---%s\n", function->help);
+    fprintf(file, "\n---%s\n%s", function->help, signature->waits ? "---@async\n" : "");
     if (function->capability != nullptr) {
         fprintf(file, "---Needs the capability `%s`.\n", function->capability);
     }
@@ -68,6 +73,9 @@ static void write_typed_function(FILE *file, const Module *module, const Functio
         write_text(file, signature->parameters[i].name);
         fprintf(file, "%s %s\n", signature->parameters[i].optional ? "?" : "",
                 parameter_type_name(&signature->parameters[i]));
+    }
+    if (signature->is_variadic) {
+        fputs("---@param ... any\n", file);
     }
     bool has_value = signature->result.kind != VALUE_NONE;
     if (has_value || signature->can_fail) {
@@ -84,6 +92,9 @@ static void write_typed_function(FILE *file, const Module *module, const Functio
     for (int i = first(signature); i < signature->count; i++) {
         fputs(i > first(signature) ? ", " : "", file);
         write_text(file, signature->parameters[i].name);
+    }
+    if (signature->is_variadic) {
+        fputs(signature->count > first(signature) ? ", ..." : "...", file);
     }
     fputs(") end\n", file);
 }

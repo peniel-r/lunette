@@ -11,8 +11,8 @@ typedef struct {
 } Handle;
 
 typedef struct {
-    const char *name; // As Lua sees it, such as "Buffer"
-    void (*destroy)(void *object);
+    const char *name;              // As Lua sees it, such as "Buffer"
+    void (*destroy)(void *object); // nullptr: Lua owns the object, so it is not in this table
 } ObjectType;
 
 typedef struct {

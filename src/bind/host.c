@@ -14,9 +14,11 @@ struct Host {
     lua_State *main;
     size_t     memory, memory_max;
     uint64_t   soft, hard;
-    int        depth;   // Of host_call within host_call
-    bool       stopped; // The hook raised its error in this call
-    bool       refused; // The cap refused memory in this call
+    int        depth;    // Of host_call within host_call
+    bool       stopped;  // The hook raised its error in this call
+    bool       refused;  // The cap refused memory in this call
+    bool       can_wait; // Everything between host_resume and the coroutine that runs can be suspended
+    bool       waits;    // host_wait was called, and all of them are being suspended
     char       error[2048];
 
     // Shared with the watchdog
@@ -100,6 +102,20 @@ static void enter(Host *host, lua_State *L) {
     }
 }
 
+// The lowest bit of the pointer that host_of reads: only the host may go on with this coroutine, because it waits or
+// belongs to host_resume. A script that did would continue with what somebody else waits for
+static uintptr_t *mark_of(lua_State *L) {
+    return lua_getextraspace(L);
+}
+
+static bool is_reserved(lua_State *coroutine) {
+    return *mark_of(coroutine) & 1;
+}
+
+static void reserve(lua_State *coroutine, bool on) {
+    *mark_of(coroutine) = (*mark_of(coroutine) & ~(uintptr_t)1) | on;
+}
+
 static bool is_past(const Host *host, uint64_t limit) {
     uint64_t started = atomic_load(&host->started);
     return started != 0 && now() - started >= limit;
@@ -169,15 +185,8 @@ static void begin(Host *host, lua_State *L, const char *what) {
     }
 }
 
-static HostStatus end(Host *host, lua_State *L, int status, int base) {
-    bool stopped = host->stopped;
-    if (!stopped && status != LUA_OK) {
-        const char *message = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "unknown error";
-        snprintf(host->error, sizeof(host->error), "%s", message);
-    }
-    if (stopped || status != LUA_OK) { // `stopped` also when the script caught the error with its last instruction
-        lua_settop(L, base);
-    }
+static HostStatus end(Host *host, lua_State *L, int status) {
+    bool stopped = host->stopped; // Also when the script caught the error with its last instruction
     if (--host->depth == 0) {
         if (host->refused) {
             // Short of memory, Lua collects without running finalizers, and its next normal collection can lie beyond
@@ -195,20 +204,48 @@ static HostStatus end(Host *host, lua_State *L, int status, int base) {
     return stopped ? HOST_TIMEOUT : status == LUA_OK ? HOST_OK : status == LUA_ERRMEM ? HOST_MEMORY : HOST_ERROR;
 }
 
+// The end of a call that pushes its result or its error above `base`
+static HostStatus end_above(Host *host, lua_State *L, int status, int base) {
+    if (!host->stopped && status != LUA_OK) {
+        const char *message = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "unknown error";
+        snprintf(host->error, sizeof(host->error), "%s", message);
+    }
+    if (host->stopped || status != LUA_OK) {
+        lua_settop(L, base);
+    }
+    return end(host, L, status);
+}
+
 // ---- What scripts see
 
-// As auxresume in lcorolib.c. Returns the number of results, or -1 and pushes the error
-static int resume(lua_State *L, lua_State *coroutine, int arguments) {
+// As auxresume in lcorolib.c. Returns the number of results, or -1 and pushes the error. If the coroutine waits, L has
+// to wait as well: then this does not return, and `next` calls go_on and then this again without arguments. `index` is
+// where the coroutine is
+static int resume(lua_State *L, int index, int arguments, lua_KFunction next) {
+    lua_State *coroutine = lua_tothread(L, index);
+    if (is_reserved(coroutine)) {
+        lua_pushliteral(L, "cannot resume a task or a coroutine that waits");
+        return -1;
+    }
     if (!lua_checkstack(coroutine, arguments)) {
         lua_pushliteral(L, "too many arguments to resume");
         return -1;
     }
-    Host *host = host_of(L);
+    Host *host       = host_of(L);
+    bool  could_wait = host->can_wait;
     int   results;
     lua_xmove(L, coroutine, arguments);
+    host->can_wait = could_wait && lua_isyieldable(L);
     enter(host, coroutine);
     int status = lua_resume(coroutine, L, arguments, &results);
     enter(host, L);
+    host->can_wait = could_wait;
+    if (status == LUA_YIELD && host->waits) {
+        lua_pushvalue(L, index);
+        lua_toclose(L, -1); // If L is closed while it waits, close_waiting closes the coroutine first
+        reserve(coroutine, true);
+        return lua_yieldk(L, 0, 0, next);
+    }
     if (status != LUA_OK && status != LUA_YIELD) {
         lua_xmove(coroutine, L, 1);
         return -1;
@@ -222,28 +259,51 @@ static int resume(lua_State *L, lua_State *coroutine, int arguments) {
     return results;
 }
 
-static int l_resume(lua_State *L) {
+static void go_on(lua_State *L, int index) {
+    reserve(lua_tothread(L, index), false); // So that close_waiting does nothing
+    lua_closeslot(L, -1);
+    lua_pop(L, 1);
+}
+
+// __close of coroutines
+static int close_waiting(lua_State *L) {
     lua_State *coroutine = lua_tothread(L, 1);
-    luaL_argexpected(L, coroutine != nullptr, 1, "thread");
-    int results = resume(L, coroutine, lua_gettop(L) - 1);
+    if (coroutine != nullptr && coroutine != L && is_reserved(coroutine) && lua_status(coroutine) == LUA_YIELD) {
+        reserve(coroutine, false);
+        if (!host_close_coroutine(L, coroutine)) {
+            lua_xmove(coroutine, L, 1);
+            return lua_error(L);
+        }
+    }
+    return 0;
+}
+
+static int return_resumed(lua_State *L, int results) {
     lua_pushboolean(L, results >= 0);
     lua_insert(L, results >= 0 ? -(results + 1) : -2);
     return results >= 0 ? results + 1 : 2;
 }
 
+static int resume_again(lua_State *L, int, lua_KContext) {
+    go_on(L, 1);
+    return return_resumed(L, resume(L, 1, 0, resume_again));
+}
+
+static int l_resume(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTHREAD);
+    return return_resumed(L, resume(L, 1, lua_gettop(L) - 1, resume_again));
+}
+
 // As luaB_auxwrap in lcorolib.c
-static int call_wrapped(lua_State *L) {
-    lua_State *coroutine = lua_tothread(L, lua_upvalueindex(1));
-    int        results   = resume(L, coroutine, lua_gettop(L));
+static int return_wrapped(lua_State *L, int results) {
     if (results >= 0) {
         return results;
     }
+    lua_State *coroutine = lua_tothread(L, lua_upvalueindex(1));
     // Lua leaves hooks off in a coroutine that one has stopped, so its __close handlers could run without end
     int status = lua_status(coroutine);
     if (status != LUA_OK && status != LUA_YIELD && !atomic_load(&host_of(L)->timed_out)) {
-        enter(host_of(L), coroutine); // Runs its __close handlers
-        status = lua_closethread(coroutine, L);
-        enter(host_of(L), L);
+        host_close_coroutine(L, coroutine);
         lua_xmove(coroutine, L, 1);
     }
     if (status != LUA_ERRMEM && lua_type(L, -1) == LUA_TSTRING) {
@@ -254,6 +314,14 @@ static int call_wrapped(lua_State *L) {
     return lua_error(L);
 }
 
+static int call_wrapped_again(lua_State *L, int, lua_KContext) {
+    go_on(L, lua_upvalueindex(1));
+    return return_wrapped(L, resume(L, lua_upvalueindex(1), 0, call_wrapped_again));
+}
+
+static int call_wrapped(lua_State *L) {
+    return return_wrapped(L, resume(L, lua_upvalueindex(1), lua_gettop(L), call_wrapped_again));
+}
 static int l_wrap(lua_State *L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
     lua_State *coroutine = lua_newthread(L);
@@ -267,6 +335,9 @@ static int l_wrap(lua_State *L) {
 static int l_close(lua_State *L) {
     lua_CFunction original  = lua_tocfunction(L, lua_upvalueindex(1));
     lua_State    *coroutine = lua_tothread(L, 1);
+    if (coroutine != nullptr && coroutine != L && is_reserved(coroutine)) {
+        return luaL_error(L, "cannot close a task or a coroutine that waits");
+    }
     if (coroutine == nullptr || coroutine == L || lua_status(coroutine) == LUA_OK) {
         return original(L); // Raises, closes itself, or has no handlers to run
     }
@@ -339,6 +410,14 @@ static int open_libraries(lua_State *L) {
     lua_pushcfunction(L, l_wrap);
     lua_setfield(L, -2, "wrap");
     wrap_original(L, "close", l_close);
+
+    lua_pushthread(L);
+    lua_createtable(L, 0, 2);
+    lua_pushcfunction(L, close_waiting);
+    lua_setfield(L, -2, "__close");
+    lua_pushboolean(L, false);
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2); // Of all coroutines
     return 0;
 }
 
@@ -405,7 +484,7 @@ lua_State *host_state(Host *host) {
 }
 
 Host *host_of(lua_State *L) {
-    return *(Host **)lua_getextraspace(L);
+    return (Host *)(*mark_of(L) & ~(uintptr_t)1);
 }
 
 size_t host_memory(const Host *host) {
@@ -434,7 +513,7 @@ HostStatus host_load(lua_State *L, const char *name, const char *text, size_t le
     Host *host = host_of(L);
     int   base = lua_gettop(L);
     begin(host, L, name + (*name == '@'));
-    return end(host, L, luaL_loadbufferx(L, text, length, name, "t"), base);
+    return end_above(host, L, luaL_loadbufferx(L, text, length, name, "t"), base);
 }
 
 HostStatus host_call(lua_State *L, const char *what, int arguments, int results) {
@@ -445,5 +524,79 @@ HostStatus host_call(lua_State *L, const char *what, int arguments, int results)
     lua_insert(L, base + 1);
     int status = lua_pcall(L, arguments, results, base + 1);
     lua_remove(L, base + 1);
-    return end(host, L, status, base);
+    return end_above(host, L, status, base);
+}
+
+// ---- Coroutines
+
+// Arguments: the coroutine, and a message or nullptr for the error on its stack
+static int blame(lua_State *L) {
+    Host       *host      = host_of(L);
+    lua_State  *coroutine = lua_touserdata(L, 1);
+    const char *message   = lua_touserdata(L, 2);
+    if (message == nullptr && lua_checkstack(coroutine, 1)) {
+        lua_pushvalue(coroutine, -1);
+        lua_xmove(coroutine, L, 1);
+        message = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : luaL_tolstring(L, -1, nullptr);
+    }
+    luaL_traceback(L, coroutine, message, 0);
+    snprintf(host->error, sizeof(host->error), "%s", lua_tostring(L, -1));
+    return 0;
+}
+
+void host_blame(Host *host, lua_State *coroutine, const char *message) {
+    lua_State *L = host->main;
+    snprintf(host->error, sizeof(host->error), "%s", message != nullptr ? message : "not enough memory");
+    begin(host, L, "describing an error");
+    lua_pushcfunction(L, blame);
+    lua_pushlightuserdata(L, coroutine);
+    lua_pushlightuserdata(L, (void *)message);
+    if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+        lua_pop(L, 1); // Then the message without the place has to do
+    }
+    end(host, L, LUA_OK);
+}
+
+HostStatus host_resume(Host *host, lua_State *coroutine, const char *what, int arguments, HostRest *rest) {
+    lua_State *L = host->main;
+    int        results;
+    begin(host, coroutine, what);
+    reserve(coroutine, true);
+    host->can_wait = true;
+    host->waits    = false;
+    int status     = lua_resume(coroutine, L, arguments, &results);
+    host->can_wait = false;
+    enter(host, L);
+    *rest = status != LUA_YIELD ? HOST_FINISHED : host->waits ? HOST_WAITS : HOST_YIELDED;
+    if (status == LUA_YIELD) {
+        status = LUA_OK;
+    } else if (status != LUA_OK && atomic_load(&host->timed_out)) {
+        if (!host->stopped) { // It failed by itself, just before the hook could stop it
+            host->stopped = true;
+            snprintf(host->error, sizeof(host->error), "%s took too long", what);
+        }
+    } else if (status != LUA_OK) {
+        host_blame(host, coroutine, nullptr);
+        if (!atomic_load(&host->timed_out)) { // As in return_wrapped
+            host_close_coroutine(L, coroutine);
+        }
+    }
+    return end(host, L, status);
+}
+
+bool host_can_wait(lua_State *L) {
+    return host_of(L)->can_wait && lua_isyieldable(L);
+}
+
+int host_wait(lua_State *L, lua_KContext context, lua_KFunction next) {
+    host_of(L)->waits = true;
+    return lua_yieldk(L, 0, context, next);
+}
+
+bool host_close_coroutine(lua_State *L, lua_State *coroutine) {
+    Host *host = host_of(L);
+    enter(host, coroutine);
+    int status = lua_closethread(coroutine, L);
+    enter(host, L);
+    return status == LUA_OK;
 }

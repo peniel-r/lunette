@@ -10,10 +10,13 @@ bool app_open(App *app, const char *name, const char *const *capabilities, size_
     *app = (App){
         .name = name, .capabilities = capabilities, .capability_count = capability_count, .memory_max = OBJECT_MEMORY
     };
-    return arena_create(&app->call, CALL_RESERVE);
+    app->loop = loop_create();
+    return app->loop != nullptr && arena_create(&app->call, CALL_RESERVE);
 }
 
 void app_close(App *app) {
+    loop_destroy(app->loop); // First: other threads may still use the objects
+    app->loop = nullptr;
     handles_close_all(&app->handles);
     arena_destroy(&app->call);
 }
