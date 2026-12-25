@@ -1,0 +1,13 @@
+.{
+    .name = .lunette,
+    .fingerprint = 0x851c42290cf942eb, // Changing this has security and trust implications.
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .sdl = .{ // 3.4.20
+            .url = "https://codeload.github.com/libsdl-org/SDL/tar.gz/f00dc919ca35b9756316e86c4777392de442f9b2",
+            .hash = "N-V-__8AAAMH-QKXb9Ww2J0Gw8Cj2IR7xeUhBXp2kryRRL5n",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "LICENSE" },
+}

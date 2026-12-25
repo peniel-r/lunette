@@ -1,0 +1,15 @@
+# AGENTS.md
+
+Rules for anyone changing this repository, human or AI. Read [DESIGN.md](DESIGN.md) first: its rules are binding.
+
+- C23 everywhere except `src/render/render.cpp`, which is C++20 without exceptions, RTTI or the standard library.
+- Names: `module_action` for functions, `PascalCase` for types, `UPPER_CASE` for constants, `g_` for globals. `constexpr` and `enum` instead of `#define`, `nullptr` instead of `NULL`.
+- Text is UTF-8. Convert to UTF-16 only where a Windows function needs it.
+- Comments say why, or what the code can't show.
+- Before writing a helper, search `src/`, then brim (`D:\repo\brim`) and termica (`C:\sandbox\termica`), which already solve many of the same problems.
+- Decide who owns each piece of memory before writing the code that allocates it.
+- Input from outside (scripts, files, IPC, devices) needs a test with damaged data. A bug fix comes with a test that fails without it.
+- `spikes/` holds prototypes that answer one question each. Record the answer in DESIGN.md. Nothing in `src/` may use them.
+- New dependencies need a reason in DESIGN.md and an entry in THIRD_PARTY_NOTICES.md.
+- Format with `clang-format -i`. Warnings are errors; never disable one to make something pass.
+- Report what you didn't test.

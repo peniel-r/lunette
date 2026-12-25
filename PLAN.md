@@ -1,0 +1,77 @@
+# Roadmap
+
+A milestone is finished when its last line is true and its tests pass, also with AddressSanitizer.
+
+## 0 Prototypes
+
+- [x] GPU canvas inside a Direct2D form: it works, see [DESIGN.md](DESIGN.md#canvas)
+- [ ] The same on AMD or Intel graphics, with two monitors of different scaling, and with a real keyboard and input method
+- [ ] Lua 5.5 host: memory cap, time limit, the hostile scripts of [DESIGN.md](DESIGN.md#time-limits)
+- [ ] What a call from Lua to C costs, with all the checks of a descriptor
+- [ ] Compile only the parts of SDL that are used: the first build takes over six minutes
+
+Done when the targets in DESIGN.md are confirmed or corrected by measurements.
+
+## 1 Kernel
+
+- [ ] `base`: arenas that report failure, text views, errors, log
+- [ ] Handles with owner and generation
+- [ ] Lua host, scheduler for coroutines, `async`
+- [ ] Descriptors, which produce checks, reference and editor types
+- [ ] Capabilities from `app.toml`, checked from the first module on
+- [ ] Watchdog that ends an app which hangs
+- [ ] `lunette run`, `check` and `doc`
+- [ ] Modules `log`, `time` and `buffer`
+
+Done when no hostile script can hang or crash it, and opening and closing an app 10,000 times does not add memory.
+
+## 2 System
+
+- [ ] Files, processes, HTTP, clipboard, power, monitors, notifications
+- [ ] Control WMStack and other programs over named pipes
+
+Done when everything that waits is asynchronous, and every refusal names the capability that is missing.
+
+## 3 Windows and forms
+
+- [ ] Any number of windows, layout, menus, dialogs
+- [ ] Controls from brim: button, switch, check box, choice, slider, progress, text input
+- [ ] New controls: list, table, tabs, text of several lines
+- [ ] Screen readers, contrast themes
+
+Done when a settings form can be used with the keyboard, with a screen reader, and on two monitors with different scaling.
+
+## 4 Canvas and input
+
+- [ ] 2D drawing with lines, shapes, text and pictures; textures and buffers without copies
+- [ ] Keyboard, mouse with relative movement, gamepads
+- [ ] Shaders compiled ahead of time, behind a capability
+
+Done when a small game keeps its frame rate, and an app without a canvas never loads a GPU driver.
+
+## 5 Audio and devices
+
+- [ ] Playback, streaming, mixing, recording
+- [ ] Serial ports, from termica; HID
+
+Done when sound has no gaps while Lua is held up on purpose.
+
+## 6 Isolation
+
+Last because the first apps are written by their user. If apps of others come sooner, this moves before 4.
+
+- [ ] Broker for each user, AppContainer for apps that are not trusted
+- [ ] Packages pinned by hash, from termica's plugins
+
+Done when an app that is not trusted cannot open a file it was not granted.
+
+## 7 Version 1.0
+
+- [ ] Names no longer change, with a test that guards them
+- [ ] A module of brim and a plugin of termica, ported
+
+## Not planned
+
+- Linux and macOS: forms, screen readers and most services are written for Windows.
+- Calling any DLL from Lua (FFI): it would undo every check.
+- LuaJIT: compiled code does not call the hook that limits its time.
