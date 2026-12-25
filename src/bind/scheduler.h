@@ -20,7 +20,8 @@ typedef struct {
     Task    *current;
     uint64_t turn, waits;
     int      failures; // Tasks that failed while no other task waited for them. The log has their errors
-    bool     closing;
+    Task    *main;     // Set by whoever started it, and nullptr once it has ended
+    bool     main_failed, closing;
 } Scheduler;
 
 // Must stay where it is. The host and the app must outlive it
@@ -29,8 +30,8 @@ void scheduler_open(Scheduler *scheduler, Host *host, App *app);
 void scheduler_close(Scheduler *scheduler);
 
 // The function on the stack of host_state, with this many arguments above it, becomes a task. It runs in the next turn.
-// False if there is no memory for it
-[[nodiscard]] bool scheduler_start(Scheduler *scheduler, int arguments);
+// nullptr if there is no memory for it. The task is valid until it has ended
+[[nodiscard]] Task *scheduler_start(Scheduler *scheduler, int arguments);
 // Runs every task that can go on once. With `wait`, waits until there is one. False when no task is left
 bool scheduler_turn(Scheduler *scheduler, bool wait);
 

@@ -1,6 +1,6 @@
 # Reference
 
-Written by `lunette doc reference`. Every object also has `close()` and works with `<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in `table.sort`, `string.gsub` or a finalizer.
+Written by `lunette doc reference`. Every object also has `close()` and works with `<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in `table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it.
 
 ## async
 

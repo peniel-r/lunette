@@ -47,7 +47,7 @@ static void write_function(FILE *file, const Module *module, const Function *fun
 bool reference_write_markdown(FILE *file, const Module *const *modules, size_t count, Error *error) {
     fputs("# Reference\n\nWritten by `lunette doc reference`. Every object also has `close()` and works with "
           "`<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in "
-          "`table.sort`, `string.gsub` or a finalizer.\n",
+          "`table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it.\n",
           file);
     for (size_t i = 0; i < count; i++) {
         fprintf(file, "\n## %s\n\n%s\n", modules[i]->name, modules[i]->help);

@@ -1,4 +1,5 @@
 #include "bind/bind.h"
+#include "bind/require.h"
 
 #include <lauxlib.h>
 #include <stdio.h>
@@ -249,7 +250,8 @@ static int dispatch(lua_State *L) {
                           lua_gettop(L) - self);
     }
     if (signature->waits && !host_can_wait(L)) {
-        return luaL_error(L, "%s waits, which works only in a task, and not in what Lua itself calls", binding->name);
+        return luaL_error(L, "%s waits, which works only in a task, and not in what Lua itself or `require` calls",
+                          binding->name);
     }
     Call call;
     call.app = binding->scheduler->app;
@@ -403,6 +405,7 @@ static int set_up(lua_State *L) {
         }
         lua_setglobal(L, module->name);
     }
+    require_open(L, setup->scheduler->app);
     setup->ok = true;
     return 0;
 }

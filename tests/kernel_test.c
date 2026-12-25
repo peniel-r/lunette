@@ -276,6 +276,8 @@ static const Module TEST_MODULE = {
 
 static const HostLimits    LIMITS   = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
 static const char *const   GRANTS[] = { "other", "test.granted" };
+static const Package       PACKAGE  = { .name = "test", .capabilities = GRANTS, .capability_count = 2 };
+static const Package       NOTHING  = { .name = "test" };
 static const Module *const ALL[]    = { &TEST_MODULE, &BUFFER_MODULE, &LOG_MODULE };
 
 typedef struct {
@@ -287,7 +289,7 @@ typedef struct {
 static bool start(Running *running) {
     Error error   = {};
     running->host = nullptr;
-    bool ok       = app_open(&running->app, "test", GRANTS, 2) && (running->host = host_create(&LIMITS)) != nullptr;
+    bool ok       = app_open(&running->app, &PACKAGE) && (running->host = host_create(&LIMITS)) != nullptr;
     scheduler_open(&running->scheduler, running->host, &running->app);
     ok = ok && bind_modules(&running->scheduler, ALL, 3, &error);
     if (!ok) {
@@ -442,7 +444,7 @@ static void check_low_memory(void) {
     for (size_t memory = 20 << 10; memory < 60 << 10; memory += 64) {
         Running running = {};
         Error   error   = {};
-        ok              = ok && app_open(&running.app, "test", GRANTS, 2);
+        ok              = ok && app_open(&running.app, &PACKAGE);
         running.host    = host_create(&(HostLimits){ .memory_max = memory, .soft_ms = 10'000, .hard_ms = 20'000 });
         scheduler_open(&running.scheduler, running.host, &running.app);
         if (running.host != nullptr && bind_modules(&running.scheduler, ALL, 3, &error)) {
@@ -477,7 +479,7 @@ static void check_bad_modules(void) {
         App       app;
         Error     error = {};
         Host     *host  = host_create(&LIMITS);
-        bool      ok    = app_open(&app, "test", nullptr, 0);
+        bool      ok    = app_open(&app, &NOTHING);
         Scheduler scheduler;
         scheduler_open(&scheduler, host, &app);
         ok = ok && !bind_modules(&scheduler, (const Module *const[]){ &bad[i] }, 1, &error);

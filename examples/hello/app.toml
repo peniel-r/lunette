@@ -1,0 +1,4 @@
+name = "hello"
+
+# What the app may do. This one needs nothing
+[capabilities]

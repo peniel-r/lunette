@@ -17,32 +17,40 @@ const lunette_sources: []const []const u8 = &.{
     "src/base/arena.c",
     "src/base/error.c",
     "src/base/log.c",
+    "src/platform/file.c",
     "src/kernel/app.c",
     "src/kernel/handle.c",
     "src/kernel/loop.c",
     "src/kernel/module.c",
+    "src/kernel/package.c",
     "src/kernel/reference.c",
     "src/bind/bind.c",
     "src/bind/host.c",
+    "src/bind/require.c",
     "src/bind/scheduler.c",
     "src/modules/buffer.c",
     "src/modules/log.c",
     "src/modules/time.c",
+    "src/run.c",
 };
 const lunette_headers: []const []const u8 = &.{
     "src/base/arena.h",
     "src/base/error.h",
     "src/base/log.h",
     "src/base/text.h",
+    "src/platform/file.h",
     "src/kernel/app.h",
     "src/kernel/handle.h",
     "src/kernel/loop.h",
     "src/kernel/module.h",
+    "src/kernel/package.h",
     "src/kernel/reference.h",
     "src/bind/bind.h",
     "src/bind/host.h",
+    "src/bind/require.h",
     "src/bind/scheduler.h",
     "src/modules/modules.h",
+    "src/run.h",
     "tests/test.h",
 };
 
@@ -75,19 +83,30 @@ pub fn build(b: *std.Build) void {
     });
     lua.root_module.addCSourceFiles(.{ .root = lua_source, .files = lua_sources, .flags = &.{"-std=c99"} });
 
+    const toml_source = b.dependency("tomlc17", .{}).path("src");
+    const toml = b.addLibrary(.{
+        .name = "toml",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    toml.root_module.addCSourceFiles(.{ .root = toml_source, .files = &.{"tomlc17.c"}, .flags = &.{"-std=c11"} });
+
     const lunette = b.addExecutable(.{
         .name = "lunette",
+        .win32_manifest = b.path("src/lunette.manifest"),
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
     lunette.root_module.addIncludePath(b.path("src"));
     lunette.root_module.addIncludePath(lua_source);
+    lunette.root_module.addIncludePath(toml_source);
     lunette.root_module.addCSourceFiles(.{ .files = lunette_sources ++ [_][]const u8{"src/main.c"}, .flags = c_flags });
     lunette.root_module.linkLibrary(lua);
+    lunette.root_module.linkLibrary(toml);
     b.installArtifact(lunette);
 
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    for ([_][]const u8{ "host", "kernel", "task" }) |name| {
+    for ([_][]const u8{ "host", "kernel", "package", "task" }) |name| {
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
         const exe = b.addExecutable(.{
             .name = b.fmt("{s}-test", .{name}),
@@ -95,13 +114,28 @@ pub fn build(b: *std.Build) void {
         });
         exe.root_module.addIncludePath(b.path("src"));
         exe.root_module.addIncludePath(lua_source);
+        exe.root_module.addIncludePath(toml_source);
         exe.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
         exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
         exe.root_module.linkLibrary(lua);
+        exe.root_module.linkLibrary(toml);
         exe.root_module.linkSystemLibrary("psapi", .{});
         test_step.dependOn(&b.addRunArtifact(exe).step);
-        asan_step.dependOn(addAsanTest(b, name, source, lua_source));
+        asan_step.dependOn(addAsanTest(b, name, source, lua_source, toml_source));
     }
+
+    // The program itself, with the example
+    const hello = b.addRunArtifact(lunette);
+    hello.addArg("run");
+    hello.addDirectoryArg(b.path("examples/hello"));
+    hello.addArgs(&.{ "Ada", "Zoë" });
+    hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
+    test_step.dependOn(&hello.step);
+    const check = b.addRunArtifact(lunette);
+    check.addArg("check");
+    check.addDirectoryArg(b.path("examples/hello"));
+    check.expectStdOutEqual("hello: 2 files are fine\n");
+    test_step.dependOn(&check.step);
 
     // The reference is written from the descriptions of the modules
     const docs_step = b.step("docs", "Write docs/reference.md and docs/types.lua");
@@ -131,16 +165,18 @@ pub fn build(b: *std.Build) void {
 }
 
 // Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang
-fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_source: std.Build.LazyPath) *std.Build.Step {
+fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath) *std.Build.Step {
     const clang = b.addSystemCommand(&.{ "clang", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS" });
     clang.addArgs(c_flags);
     clang.addPrefixedDirectoryArg("-I", b.path("src"));
     clang.addPrefixedDirectoryArg("-isystem", lua_source);
+    clang.addPrefixedDirectoryArg("-isystem", toml_source);
     for (lunette_sources) |file| clang.addFileArg(b.path(file));
     clang.addFileArg(source);
     for (lunette_headers) |file| clang.addFileInput(b.path(file));
-    clang.addArg("-w"); // Lua's own warnings are not ours to fix
+    clang.addArg("-w"); // The warnings of Lua and tomlc17 are not ours to fix
     for (lua_sources) |file| clang.addFileArg(lua_source.path(b, file));
+    clang.addFileArg(toml_source.path(b, "tomlc17.c"));
     clang.addArgs(&.{ "-lpsapi", "-o" });
     const exe = clang.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
     const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));

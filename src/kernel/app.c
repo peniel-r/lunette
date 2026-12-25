@@ -6,10 +6,8 @@
 constexpr size_t CALL_RESERVE  = 64 << 20;
 constexpr size_t OBJECT_MEMORY = 512 << 20;
 
-bool app_open(App *app, const char *name, const char *const *capabilities, size_t capability_count) {
-    *app = (App){
-        .name = name, .capabilities = capabilities, .capability_count = capability_count, .memory_max = OBJECT_MEMORY
-    };
+bool app_open(App *app, const Package *package) {
+    *app      = (App){ .package = package, .memory_max = OBJECT_MEMORY };
     app->loop = loop_create();
     return app->loop != nullptr && arena_create(&app->call, CALL_RESERVE);
 }
@@ -23,8 +21,8 @@ void app_close(App *app) {
 
 bool app_may(const App *app, const char *capability) {
     bool may = capability == nullptr;
-    for (size_t i = 0; i < app->capability_count && !may; i++) {
-        may = strcmp(app->capabilities[i], capability) == 0;
+    for (size_t i = 0; i < app->package->capability_count && !may; i++) {
+        may = strcmp(app->package->capabilities[i], capability) == 0;
     }
     return may;
 }

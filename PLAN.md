@@ -19,10 +19,10 @@ Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 - [x] Scheduler for coroutines, `async`, see [DESIGN.md](DESIGN.md#tasks)
 - [x] Descriptors, which produce checks, reference and editor types
 - [x] Capabilities, checked on every call
-- [ ] Capabilities from `app.toml`, with the TOML parser of termica
+- [x] Capabilities from `app.toml`, with the TOML parser of termica, see [DESIGN.md](DESIGN.md#apps)
 - [x] Count text that Lua got without a copy towards the memory cap
 - [x] `lunette doc`
-- [ ] `lunette run` and `check`
+- [x] `lunette run` and `check`, and `require` for the files of an app
 - [x] Modules `log` and `buffer`
 - [x] Module `time`
 

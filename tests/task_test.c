@@ -140,8 +140,9 @@ static const Module TEST_MODULE = {
 
 // ---- An app
 
-static const HostLimits    LIMITS = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
-static const Module *const ALL[]  = { &TEST_MODULE, &ASYNC_MODULE, &BUFFER_MODULE, &LOG_MODULE, &TIME_MODULE };
+static const HostLimits    LIMITS  = { .memory_max = 32 << 20, .soft_ms = 10'000, .hard_ms = 20'000 };
+static const Package       PACKAGE = { .name = "test" };
+static const Module *const ALL[]   = { &TEST_MODULE, &ASYNC_MODULE, &BUFFER_MODULE, &LOG_MODULE, &TIME_MODULE };
 
 typedef struct {
     App       app;
@@ -151,7 +152,7 @@ typedef struct {
 
 static bool start(Running *running, const HostLimits *limits) {
     Error error   = {};
-    bool  ok      = app_open(&running->app, "test", nullptr, 0);
+    bool  ok      = app_open(&running->app, &PACKAGE);
     running->host = host_create(limits);
     scheduler_open(&running->scheduler, running->host, &running->app);
     return running->host != nullptr && bind_modules(&running->scheduler, ALL, 5, &error) && ok;

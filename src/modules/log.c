@@ -2,7 +2,7 @@
 #include "base/log.h"
 
 static CallStatus write_line(const Call *call, const char *level) {
-    log_write(call->app->name, level, call->arguments[0].text);
+    log_write(call->app->package->name, level, call->arguments[0].text);
     return CALL_OK;
 }
 

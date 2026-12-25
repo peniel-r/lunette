@@ -8,10 +8,14 @@
             .url = "https://www.lua.org/ftp/lua-5.5.1.tar.gz",
             .hash = "N-V-__8AAPqeFQDipy0CdI6MKBmwYYarybBTO3IIJPrSzH_w",
         },
+        .tomlc17 = .{
+            .url = "https://codeload.github.com/cktan/tomlc17/tar.gz/refs/tags/R261116",
+            .hash = "N-V-__8AAG31BAA28xgQ0ke7bbXLW8gT6IFo17Lijc-uhEup",
+        },
         .sdl = .{ // 3.4.20
             .url = "https://codeload.github.com/libsdl-org/SDL/tar.gz/f00dc919ca35b9756316e86c4777392de442f9b2",
             .hash = "N-V-__8AAAMH-QKXb9Ww2J0Gw8Cj2IR7xeUhBXp2kryRRL5n",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "tests", "docs", "LICENSE" },
+    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "tests", "docs", "examples", "LICENSE" },
 }

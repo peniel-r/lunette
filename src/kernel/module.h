@@ -61,7 +61,7 @@ typedef struct {
     const char *help;       // One sentence
 } Function;
 
-typedef struct {
+typedef struct Module {
     const char              *name, *help;
     const ObjectType *const *types; // Ends with nullptr
     const Function          *functions;

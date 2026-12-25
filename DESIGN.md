@@ -2,7 +2,7 @@
 
 ## What it is
 
-A runtime, not a Windows service: services run in session 0, where there is no desktop to show a window on. Every app is a process of its own, `lunette run app`, so an app that hangs or crashes takes nothing else with it.
+A runtime, not a Windows service: services run in session 0, where there is no desktop to show a window on. Every app is a process of its own, `lunette run folder`, so an app that hangs or crashes takes nothing else with it.
 
 [LuaRT](https://github.com/samyeyo/LuaRT) also brings Lua to Windows programs. Lunette differs in what it promises: capabilities, limits, handles instead of pointers, and a GPU canvas inside of forms.
 
@@ -13,7 +13,7 @@ A runtime, not a Windows service: services run in session 0, where there is no d
  prelude    helpers for forms, in Lua                   → bind
  bind       the only layer that knows lua.h: limits,
             tasks, checks of every call                 → kernel, modules
- kernel     life of an app, handles, capabilities,
+ kernel     life of an app, its files, handles, capabilities,
             loop for timers and workers                 → platform, base
  modules    ui, gpu, audio, input, fs, process, net,
             system, device                              → kernel, platform, base
@@ -59,7 +59,26 @@ static const Function FUNCTIONS[] = {
 
 Checks are strict: `"10"` is no number, and an argument too many is an error. A function whose result says `error` can fail, and then gives `nil` and the error. If it fails with `no_memory`, `bind` collects garbage and calls it a second time, since Lua does not see the memory that its garbage holds in objects. So such a function must not have changed anything by then.
 
-**Capabilities.** `app.toml` lists what an app may do; everything else fails with an error that names the capability. Paths are checked on the opened file, not on their text, so links cannot lead out of a folder. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
+**Capabilities.** [`app.toml`](#apps) lists what an app may do; everything else fails with an error that names the capability. Paths are checked on the opened file, not on their text, so links cannot lead out of a folder. Keyboard hooks for all programs, recording sound or the screen, starting programs, and shaders are capabilities of their own.
+
+## Apps
+
+An app is a folder with `app.toml`, `main.lua`, and what else it needs. `examples/hello` is a small one.
+
+```toml
+name = "mixer"      # Lowercase letters, digits, - and _
+
+[capabilities]      # Everything else is refused
+audio.play = true
+```
+
+- **A typing error is an error.** A setting or capability that does not exist stops the app before it starts. The capabilities that exist are those in the descriptions of the modules, so there is no second list. Those that need more than yes or no, such as folders for files, get a form of their own with their module.
+- **All Lua files are read before the app starts**, 16 MB at most, without hidden ones and without following links. So `require` never waits for a disk, and can only find what lies in the folder: `require "ui.mixer"` looks for `ui/mixer.lua` in a list, not on the disk.
+- **`require` runs a file once** and keeps what it returned. The file cannot wait while it runs, or another task could get it half done. It can start tasks. A circle is an error.
+- **If `main.lua` fails, the app ends**, because it is only half set up. If another task fails, the rest goes on. The exit code is 1 in both cases.
+- **`lunette check` compiles every file, and refuses names that nobody declared**, such as `tiem.sleep`. For that it puts a `global` declaration of all that Lunette provides in front of each file; the compiler of Lua 5.5 does the rest. It finds the first such name of each file. Global variables of the app are written `_G.name`. At run time all of Lua's rules for globals stay as they are.
+
+A turn may take 2 seconds, and after 10 the process ends. Lua may hold 256 MB. An app that does nothing starts and ends in 12 ms on the development PC.
 
 ## Time limits
 
@@ -168,6 +187,7 @@ To be confirmed in milestone 0, then enforced by a benchmark as in brim.
 - **Lua 5.5**: `lua_pushexternalstring`. brim and termica use 5.4.7, which does not have it.
 - **`zig build`**: the recipe for SDL exists there. Zig has no AddressSanitizer for Windows, so those tests use LLVM Clang, as in brim.
 - **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input.
+- **tomlc17** for `app.toml`: termica uses it already, and it reports lines, limits its depth and checks UTF-8.
 
 ## Where things come from
 

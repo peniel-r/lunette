@@ -73,7 +73,8 @@ static void stop_waiting(const Scheduler *scheduler, Task *task) {
 
 // The registry forgets it, so afterwards it may be gone
 static void end_task(Scheduler *scheduler, Task *task, TaskState state) {
-    task->state = state;
+    task->state     = state;
+    scheduler->main = task == scheduler->main ? nullptr : scheduler->main;
     while (task->waiters.first != nullptr) {
         make_ready(scheduler, task->waiters.first);
     }
@@ -84,7 +85,7 @@ static void end_task(Scheduler *scheduler, Task *task, TaskState state) {
 
 static void report(Scheduler *scheduler) {
     scheduler->failures++;
-    log_write(scheduler->app->name, "error", text_of(host_error(scheduler->host)));
+    log_write(scheduler->app->package->name, "error", text_of(host_error(scheduler->host)));
 }
 
 // Raises what its __close handlers raise. The stack of L must hold the task, because the registry forgets it here
@@ -136,7 +137,9 @@ static void fail_task(Scheduler *scheduler, Task *task, TaskState state) {
 
 static void run_task(Scheduler *scheduler, Task *task) {
     leave(task);
-    int arguments      = task->state == TASK_NEW ? lua_gettop(task->thread) - 1 : 0;
+    bool is_main       = task == scheduler->main;
+    int  failures      = scheduler->failures;
+    int  arguments     = task->state == TASK_NEW ? lua_gettop(task->thread) - 1 : 0;
     task->state        = TASK_GOING;
     scheduler->current = task;
     HostRest   rest;
@@ -162,6 +165,7 @@ static void run_task(Scheduler *scheduler, Task *task) {
     } else if (task->must_close) {
         close_task(scheduler, task);
     }
+    scheduler->main_failed = scheduler->main_failed || (is_main && scheduler->failures > failures);
 }
 
 // ---- What scripts see
@@ -320,13 +324,13 @@ static int start_for_c(lua_State *L) {
     return async_start(L, scheduler);
 }
 
-bool scheduler_start(Scheduler *scheduler, int arguments) {
+Task *scheduler_start(Scheduler *scheduler, int arguments) {
     lua_State *L = host_state(scheduler->host);
     lua_pushcfunction(L, start_for_c);
     lua_insert(L, -(arguments + 2));
     lua_pushlightuserdata(L, scheduler);
     lua_insert(L, -(arguments + 2));
-    return host_call(L, "starting a task", arguments + 2, 0) == HOST_OK;
+    return host_call(L, "starting a task", arguments + 2, 0) == HOST_OK ? scheduler->ready.last : nullptr;
 }
 
 bool scheduler_turn(Scheduler *scheduler, bool wait) {

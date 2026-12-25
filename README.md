@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 1. The core exists: limits on time and memory, objects, checked calls between Lua and C, and tasks that wait without blocking each other, with the modules in [docs/reference.md](docs/reference.md). It cannot run apps yet, and the GPU canvas is a prototype. This is what a program should look like:
+**Status:** milestone 1 is done. Lunette runs apps, with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. But they can only use the few modules in [docs/reference.md](docs/reference.md): there are no windows yet, and the GPU canvas is a prototype. This is what a program should look like one day:
 
 ```lua
 local win = ui.window { title = "Mixer", width = 480, height = 320 }
@@ -13,6 +13,17 @@ win:add(ui.slider { label = "Volume", on_change = function(v) sound:set_volume(v
 local canvas = win:add(ui.canvas {})
 canvas:on_frame(function(g, dt) g:rect(10, 10, 80, 80, "#4cc2ff") end)
 ```
+
+## Run
+
+An app is a folder with `app.toml` and `main.lua`:
+
+```powershell
+lunette check examples/hello                 # looks for mistakes, also misspelled names, without running it
+lunette run examples/hello Ada Grace
+```
+
+[DESIGN.md](DESIGN.md#apps) describes `app.toml` and `require`.
 
 ## Build
 
