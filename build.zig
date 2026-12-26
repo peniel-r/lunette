@@ -18,12 +18,15 @@ const lunette_sources: []const []const u8 = &.{
     "src/base/error.c",
     "src/base/log.c",
     "src/base/wide.c",
+    "src/platform/container.c",
     "src/platform/file.c",
     "src/platform/gamepads.c",
+    "src/platform/hash.c",
     "src/platform/path.c",
     "src/platform/sdl.c",
     "src/platform/winrt.c",
     "src/kernel/app.c",
+    "src/kernel/broker.c",
     "src/kernel/event.c",
     "src/kernel/handle.c",
     "src/kernel/job.c",
@@ -31,6 +34,8 @@ const lunette_sources: []const []const u8 = &.{
     "src/kernel/module.c",
     "src/kernel/package.c",
     "src/kernel/reference.c",
+    "src/kernel/remote.c",
+    "src/kernel/wire.c",
     "src/bind/bind.c",
     "src/bind/host.c",
     "src/bind/json.c",
@@ -81,6 +86,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/time.c",
     "src/modules/ui.c",
     "src/run.c",
+    "src/store.c",
 };
 const lunette_headers: []const []const u8 = &.{
     "src/base/arena.h",
@@ -89,12 +95,15 @@ const lunette_headers: []const []const u8 = &.{
     "src/base/log.h",
     "src/base/text.h",
     "src/base/wide.h",
+    "src/platform/container.h",
     "src/platform/file.h",
     "src/platform/gamepads.h",
+    "src/platform/hash.h",
     "src/platform/path.h",
     "src/platform/sdl.h",
     "src/platform/winrt.h",
     "src/kernel/app.h",
+    "src/kernel/broker.h",
     "src/kernel/event.h",
     "src/kernel/handle.h",
     "src/kernel/job.h",
@@ -102,6 +111,8 @@ const lunette_headers: []const []const u8 = &.{
     "src/kernel/module.h",
     "src/kernel/package.h",
     "src/kernel/reference.h",
+    "src/kernel/remote.h",
+    "src/kernel/wire.h",
     "src/bind/bind.h",
     "src/bind/host.h",
     "src/bind/json.h",
@@ -136,6 +147,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/modules/modules.h",
     "src/modules/program.h",
     "src/run.h",
+    "src/store.h",
     "tests/script_test.h",
     "tests/test.h",
     "tests/window_test.h",
@@ -144,8 +156,8 @@ const lunette_headers: []const []const u8 = &.{
 // The Windows Runtime, which has another name in the libraries of the Windows SDK
 const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
 const lunette_libraries: []const []const u8 = &.{
-    "advapi32", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32", "hid",
-    "imm32", "mfuuid",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
+    "advapi32", "bcrypt", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32", "hid",
+    "imm32", "mfuuid",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "userenv", "uuid", "winhttp",
 };
 const render_source = "src/render/render.cpp";
 
@@ -218,7 +230,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));

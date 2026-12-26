@@ -17,4 +17,14 @@ static const Module *const MODULES[] = {
 };
 constexpr size_t MODULE_COUNT = sizeof(MODULES) / sizeof(MODULES[0]);
 
+// For an isolated app, these work in the broker, because no container lets them do their work. Scripts do not see the
+// dialogs, which belong to `ui`
+extern const Module DIALOG_MODULE;
+
+static const Module *const OUTSIDE_MODULES[] = {
+    &DIALOG_MODULE, &FS_MODULE,    &HID_MODULE,     &NET_MODULE,    &NOTIFICATION_MODULE,
+    &PIPE_MODULE,   &POWER_MODULE, &PROCESS_MODULE, &SERIAL_MODULE,
+};
+constexpr size_t OUTSIDE_COUNT = sizeof(OUTSIDE_MODULES) / sizeof(OUTSIDE_MODULES[0]);
+
 #endif

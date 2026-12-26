@@ -1,4 +1,5 @@
 // The module fs: what an app can reach on the disk, and what it cannot
+#include "modules/fs.h"
 #include "platform/path.h"
 #include "script_test.h"
 
@@ -298,12 +299,104 @@ static void check_scripts(void) {
     check(command("rmdir \"%%LOCALAPPDATA%%\\Lunette\\%s\"", name), "the folder for data goes away", "it does not");
 }
 
+// ---- What the user chooses. This takes the place of the dialog
+
+typedef struct {
+    Job           job;
+    Text          path;
+    bool          is_folder;
+    const Choice *choice;
+} ChooseJob;
+
+static void choose_work(Job *base) {
+    ChooseJob *job = (ChooseJob *)base;
+    job->choice    = fs_choose(base, job->path, job->is_folder);
+}
+
+static CallStatus choose_finish(Job *base, Call *call) {
+    const ChooseJob *job = (ChooseJob *)base;
+    return fs_keep_choice(call->app, job->choice) ? CALL_OK : call_fail(call, "no_memory", "choose", "no memory");
+}
+
+static CallStatus choose(Call *call) {
+    ChooseJob *job = job_create(call, sizeof(*job), choose_work);
+    if (job != nullptr) {
+        job->path       = job_copy(&job->job, call->arguments[0].text);
+        job->is_folder  = call->arguments[1].boolean;
+        job->job.finish = choose_finish;
+    }
+    return job_start(call, job != nullptr ? &job->job : nullptr);
+}
+
+static const Function CHOOSE[]    = { { "choose", choose, "path: string, is_folder: boolean", "later error", nullptr,
+                                        "Acts as the user in a dialog." } };
+static const Module   USER_MODULE = { .name = "user", .help = "The user.", .functions = CHOOSE, .function_count = 1 };
+
+static void check_choices(void) {
+    static const Module *const MODULES_HERE[] = { &FS_MODULE, &USER_MODULE };
+    static const Script        SCRIPTS[]      = {
+        { "a file is out of reach before it is chosen", FAILS("fs.read(ROOT .. 'pick/a.txt')", "denied"), nullptr },
+        { "a chosen file can be read and written",
+          "assert(user.choose(ROOT .. 'pick/a.txt', false)) local a = ROOT .. 'pick/a.txt'\n"
+          "assert(fs.read(a) == 'a') assert(fs.write(a, 'new')) assert(fs.append(a, 'er')) assert(fs.read(a) == "
+          "'newer')\n"
+          "assert(fs.info(a).size == 5)",
+          nullptr },
+        { "but nothing beside or around it",
+          FAILS("fs.read(ROOT .. 'pick/b.txt')", "denied") FAILS("fs.write(ROOT .. 'pick/a.txt2', '')", "denied")
+              FAILS("fs.list(ROOT .. 'pick')", "denied") FAILS("fs.write(ROOT .. 'pick/a.txt/x', '')", "denied")
+                  FAILS("fs.move(ROOT .. 'pick/a.txt', ROOT .. 'pick/c.txt')", "denied"),
+          nullptr },
+        { "a new file that was chosen for saving",
+          "local n = ROOT .. 'pick/new.txt' assert(user.choose(n, false)) assert(fs.write(n, 'n')) assert(fs.read(n) "
+          "== 'n')"
+          " assert(fs.write(n, 'm') and fs.read(n) == 'm')",
+          nullptr },
+        { "a chosen folder with all that is in it",
+          "local f = ROOT .. 'folder' assert(user.choose(f, true)) assert(#fs.list(f) == 1)\n"
+          "assert(fs.write(f .. '/x', 'x') and fs.create_folder(f .. '/sub') and fs.write(f .. '/sub/y', 'y'))\n"
+          "assert(fs.read(f .. '/sub/y') == 'y')\n" FAILS("fs.remove(f)", "denied")
+              FAILS("fs.read(ROOT .. 'folder2/z')", "denied"),
+          nullptr },
+        { "a link in a chosen folder leads nowhere else",
+          "local f = ROOT .. 'folder' " FAILS("fs.read(f .. '/link/b.txt')", "denied")
+              FAILS("fs.write(f .. '/link/b.txt', '')", "denied"),
+          nullptr },
+        { "a folder that is replaced by a link after its file was chosen",
+          "assert(user.choose(ROOT .. 'swap/b.txt', false) and fs.read(ROOT .. 'swap/b.txt') == 's')", nullptr },
+    };
+    static const Script AFTER[] = {
+        { "is not followed",
+          FAILS("fs.read(ROOT .. 'swap/b.txt')", "denied") FAILS("fs.write(ROOT .. 'swap/b.txt', 'x')", "denied"),
+          nullptr },
+    };
+    Package package = { .name = "test-choices" };
+    Running running;
+    bool    ok = command("for %%d in (pick folder folder2 swap) do @mkdir \"%s%%d\"", root_path("", true)) &&
+                 root_write("pick/a.txt", "a") && root_write("pick/b.txt", "b") && root_write("folder2/z", "z") &&
+                 root_write("swap/b.txt", "s") &&
+                 command("mklink /J \"%s\" \"%s\" >nul", root_path("folder/link", true), root_path("pick", true));
+    check(ok, "files for choosing", "cmd.exe could not create them");
+    if (running_start_with(&running, &package, MODULES_HERE, 2)) {
+        lua_State *L = host_state(running.host);
+        lua_pushfstring(L, "%s/", g_root);
+        lua_setglobal(L, "ROOT");
+        running_check(&running, SCRIPTS, sizeof(SCRIPTS) / sizeof(SCRIPTS[0]));
+        ok = command("rmdir /s /q \"%s\" && mklink /J \"%s\" \"%s\" >nul", root_path("swap", true),
+                     root_path("swap", true), root_path("pick", true));
+        check(ok, "a link takes the place of the folder", "cmd.exe could not create it");
+        running_check(&running, AFTER, 1);
+    }
+    running_stop(&running);
+}
+
 int main(void) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     check_paths();
     check_random_paths();
     if (root_create()) {
         check_scripts();
+        check_choices();
         root_remove();
     } else {
         check(false, "a folder for the tests", "Windows refuses to create it");

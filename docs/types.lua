@@ -258,7 +258,7 @@ function clipboard.read() end
 ---@return Error? error
 function clipboard.write(text) end
 
----Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`.
+---Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`. What the user picks in a dialog of `ui` may be read and written as well, until the app ends.
 fs = {}
 
 ---A file or folder. `modified` is in seconds since 1970, as `time.unix`.

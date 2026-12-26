@@ -73,12 +73,14 @@ Ideas: choosing a device, seeking in music, effects, MIDI, recording what other 
 
 ## 6 Isolation
 
-Last because the first apps are written by their user. If apps of others come sooner, this moves before 4.
+- [x] An AppContainer for apps of others, and a broker for each of them, see [DESIGN.md](DESIGN.md#isolation)
+- [x] Packages pinned by hash, from termica's plugins: `lunette install` and `lunette start`
+- [x] Files chosen in a dialog need no capability
+- [ ] Try it with a microphone, a gamepad and an input method
 
-- [ ] Broker for each user, AppContainer for apps that are not trusted
-- [ ] Packages pinned by hash, from termica's plugins
+Done when an app that is not trusted cannot open a file it was not granted. `tests/isolation_test.c` tries it from inside.
 
-Done when an app that is not trusted cannot open a file it was not granted.
+Ideas: an entry in the Start menu, limits for memory and CPU, less privileged containers, signatures.
 
 ## 7 Version 1.0
 

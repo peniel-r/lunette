@@ -1,5 +1,6 @@
 #include "kernel/package.h"
 #include "kernel/module.h"
+#include "kernel/wire.h"
 #include "platform/file.h"
 
 #include <stdio.h>
@@ -200,7 +201,7 @@ static bool read_table(const Reading *reading, toml_datum_t table) {
 
 bool package_read_manifest(Package *package, Arena *arena, Text text, const Module *const *modules, size_t count,
                            Error *error) {
-    *package        = (Package){};
+    *package        = (Package){ .manifest = text };
     Reading reading = { .package = package, .modules = modules, .count = count, .arena = arena, .error = error };
     size_t  max     = 0;
     for (size_t i = 0; i < count; i++) {
@@ -292,4 +293,36 @@ const Source *package_find(const Package *package, Text name) {
         }
     }
     return nullptr;
+}
+
+PathBase package_base(const Package *package) {
+    return (PathBase){ .app_name = package->name, .app_folder = package->folder, .data_folder = package->data };
+}
+
+// ---- For another process
+
+void package_write(const Package *package, WireWriter *writer) {
+    writer_text(writer, package->manifest);
+    writer_number(writer, package->source_count);
+    for (size_t i = 0; i < package->source_count; i++) {
+        writer_text(writer, text_of(package->sources[i].path));
+        writer_text(writer, package->sources[i].text);
+    }
+}
+
+bool package_read(Package *package, Arena *arena, WireReader *reader, const Module *const *modules, size_t count,
+                  Error *error) {
+    if (!package_read_manifest(package, arena, reader_text(reader), modules, count, error)) {
+        return false;
+    }
+    package->source_count = (size_t)reader_number(reader);
+    Source *sources       = package->source_count <= FILES_MAX
+                                ? arena_push(arena, package->source_count * sizeof(Source), alignof(Source))
+                                : nullptr;
+    for (size_t i = 0; sources != nullptr && i < package->source_count; i++) {
+        sources[i].path = reader_text(reader).data;
+        sources[i].text = reader_text(reader);
+    }
+    package->sources = sources;
+    return (sources != nullptr && !reader->failed) || no_memory(error);
 }

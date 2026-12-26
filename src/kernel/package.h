@@ -6,8 +6,11 @@
 #include "base/arena.h"
 #include "base/error.h"
 #include "base/text.h"
+#include "platform/path.h"
 
-typedef struct Module Module;
+typedef struct Module     Module;
+typedef struct WireWriter WireWriter;
+typedef struct WireReader WireReader;
 
 typedef struct {
     const char *path; // From the folder of the app, such as "ui/mixer.lua"
@@ -23,8 +26,10 @@ typedef struct {
 
 typedef struct {
     const char   *name;
-    const char   *folder; // Full path, with \ between the names. nullptr if it is not on a disk
-    const Grant  *grants; // What the app may do
+    const char   *folder;   // Full path, with \ between the names. nullptr if it is not on a disk
+    const char   *data;     // The same for the folder of its data. nullptr: it is found by the name
+    Text          manifest; // app.toml
+    const Grant  *grants;   // What the app may do
     size_t        grant_count;
     const Source *sources;
     size_t        source_count;
@@ -39,5 +44,11 @@ typedef struct {
                                          size_t count, Error *error);
 // "ui.mixer" finds "ui/mixer.lua". nullptr if there is none
 const Source *package_find(const Package *package, Text name);
+PathBase      package_base(const Package *package); // For the paths of its scripts
+
+// For the other process of an isolated app: its manifest and its Lua files. The texts stay in the message
+void               package_write(const Package *package, WireWriter *writer);
+[[nodiscard]] bool package_read(Package *package, Arena *arena, WireReader *reader, const Module *const *modules,
+                                size_t count, Error *error);
 
 #endif

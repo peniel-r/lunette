@@ -1,6 +1,7 @@
 #include "bind/bind.h"
 #include "bind/json.h"
 #include "bind/require.h"
+#include "kernel/remote.h"
 
 #include <lauxlib.h>
 #include <limits.h>
@@ -18,6 +19,7 @@ typedef struct {
     Signature       signature;
     const void     *metatables[PARAMETERS_MAX]; // Of parameters that are objects
     bool            allowed;                    // An app cannot gain capabilities while it runs
+    bool            is_outside;                 // The broker runs it
     char            name[40];
 } Binding;
 
@@ -425,7 +427,7 @@ static CallStatus run(lua_State *L, const Binding *binding, Call *call) {
     events_drop(&scheduler->app->events); // Of a call that raised while it read its arguments
     read_arguments(L, binding, call);
     call->result.kind = VALUE_NONE;
-    CallStatus status = binding->function->run(call);
+    CallStatus status = binding->is_outside ? remote_call(call, binding->function) : binding->function->run(call);
     if (status == CALL_OK || status == CALL_WAITS) {
         events_keep(&scheduler->app->events);
     }
@@ -613,10 +615,11 @@ static Provided provided_function(const Function *function) {
 // The table of the module is on top
 static bool add_function(lua_State *L, const Setup *setup, const Module *module, const Function *function) {
     Binding *binding           = lua_newuserdatauv(L, sizeof(*binding), 0);
-    *binding                   = (Binding){ .scheduler = setup->scheduler,
-                                            .function  = function,
-                                            .provided  = provided_function(function),
-                                            .allowed   = app_may(setup->scheduler->app, function->capability) };
+    *binding                   = (Binding){ .scheduler  = setup->scheduler,
+                                            .function   = function,
+                                            .provided   = provided_function(function),
+                                            .allowed    = app_may(setup->scheduler->app, function->capability),
+                                            .is_outside = remote_has(setup->scheduler->app->outside, function) };
     const Signature *signature = &binding->signature;
     if (!signature_parse(module, function, setup->records, &binding->signature, setup->error)) {
         return false;

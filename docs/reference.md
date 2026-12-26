@@ -186,7 +186,7 @@ Puts text into the clipboard. Waits. Needs `clipboard.write`.
 
 ## fs
 
-Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`.
+Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`. What the user picks in a dialog of `ui` may be read and written as well, until the app ends.
 
 `fs.read` in app.toml is a list of folders whose files the app may read, or `true` for all.
 

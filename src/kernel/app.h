@@ -16,7 +16,7 @@ typedef struct {
     void (*destroy)(void *state);
 } StateType;
 
-constexpr int STATES_MAX = 6;
+constexpr int STATES_MAX = 7;
 
 typedef struct App {
     const Package *package; // Its name, its files, and what it may do. The caller keeps it
@@ -26,8 +26,10 @@ typedef struct App {
     Arena          kept;    // Until the app ends
     _Atomic size_t memory;  // Held by its objects and jobs, outside of Lua
     size_t         memory_max;
-    uint64_t       turn;   // Changes each time that tasks have run
-    Events         events; // Functions of its scripts that modules call
+    uint64_t       turn;    // Changes each time that tasks have run
+    Events         events;  // Functions of its scripts that modules call
+    struct Remote *outside; // In an isolated app: the way to the broker. Otherwise nullptr
+    uint32_t       served;  // In a broker: the process of the app
     struct {
         const StateType *type;
         void            *state;

@@ -1,7 +1,9 @@
 // Dialogs of Windows. Each has a thread of its own, on which Windows runs its loop, so that tasks go on
 #include "modules/dialog.h"
 #include "base/wide.h"
-#include "kernel/job.h"
+#include "kernel/remote.h"
+#include "modules/fs.h"
+#include "modules/modules.h"
 #include "platform/path.h"
 
 #include <windows.h>
@@ -108,6 +110,7 @@ typedef struct {
     COMDLG_FILTERSPEC types[TYPES_MAX];
     UINT              type_count;
     bool              is_several;
+    Choice           *chosen;
 } Files;
 
 // The dialog that runs on this thread, for the timer
@@ -154,7 +157,17 @@ static bool read_item(Files *job, IShellItem *item, Value *out) {
     }
     *out = value_text(path_plain(&job->job.arena, path));
     CoTaskMemFree(path);
-    return out->text.data != nullptr || job_fail(&job->job, "no_memory", "choose", "no memory for a path");
+    if (out->text.data == nullptr) {
+        return job_fail(&job->job, "no_memory", "choose", "no memory for a path");
+    }
+    Error   before = job->job.error;
+    Choice *choice = fs_choose(&job->job, out->text, job->kind == FILES_FOLDER);
+    job->job.error = before; // The path is right in any case. Whoever opens it will hear what is wrong
+    if (choice != nullptr) {
+        choice->next = job->chosen;
+        job->chosen  = choice;
+    }
+    return true;
 }
 
 static void read_several(Files *job, IFileOpenDialog *dialog) {
@@ -279,6 +292,16 @@ static wchar_t *join_patterns(Job *job, const Value *patterns) {
     return joined;
 }
 
+static CallStatus files_finish(Job *base, Call *call) {
+    for (const Choice *choice = ((const Files *)base)->chosen; choice != nullptr; choice = choice->next) {
+        if (!fs_keep_choice(call->app, choice)) {
+            return call_fail(call, "no_memory", "choose", "no memory for another file");
+        }
+    }
+    call->result = base->result;
+    return CALL_OK;
+}
+
 static CallStatus choose(Call *call, HWND owner, FilesKind kind) {
     enum { TITLE, FOLDER, NAME, TYPES, SEVERAL };
     static const Value NOTHING[5] = {};
@@ -290,6 +313,7 @@ static CallStatus choose(Call *call, HWND owner, FilesKind kind) {
     if (job == nullptr) {
         return job_start(call, nullptr);
     }
+    job->job.finish = files_finish;
     job->kind       = kind;
     job->owner      = owner;
     job->is_several = kind == FILES_OPEN && fields[SEVERAL].kind == VALUE_BOOLEAN && fields[SEVERAL].boolean;
@@ -307,14 +331,67 @@ static CallStatus choose(Call *call, HWND owner, FilesKind kind) {
     return job_start(call, &job->job);
 }
 
+static CallStatus choose_anywhere(Call *call, HWND owner, FilesKind kind) {
+    if (call->app->outside == nullptr) {
+        return choose(call, owner, kind);
+    }
+    AllowSetForegroundWindow(ASFW_ANY); // The dialog comes from another process
+    call->arguments[1] = owner != nullptr ? value_integer((int64_t)(intptr_t)owner) : (Value){};
+    return remote_call(call, &DIALOG_MODULE.functions[kind]);
+}
+
 CallStatus dialog_open(Call *call, HWND owner) {
-    return choose(call, owner, FILES_OPEN);
+    return choose_anywhere(call, owner, FILES_OPEN);
 }
 
 CallStatus dialog_save(Call *call, HWND owner) {
-    return choose(call, owner, FILES_SAVE);
+    return choose_anywhere(call, owner, FILES_SAVE);
 }
 
 CallStatus dialog_folder(Call *call, HWND owner) {
-    return choose(call, owner, FILES_FOLDER);
+    return choose_anywhere(call, owner, FILES_FOLDER);
 }
+
+// ---- In the broker
+
+static CallStatus choose_for_app(Call *call, FilesKind kind) {
+    HWND  owner = call->arguments[1].kind == VALUE_INTEGER ? (HWND)(intptr_t)call->arguments[1].integer : nullptr;
+    DWORD id    = 0;
+    // A dialog blocks its owner, so the app must not name a window of another program
+    if (owner != nullptr && (GetWindowThreadProcessId(owner, &id) == 0 || id != call->app->served)) {
+        return call_misuse(call, "this is no window of the app");
+    }
+    return choose(call, owner, kind);
+}
+
+static CallStatus open_for_app(Call *call) {
+    return choose_for_app(call, FILES_OPEN);
+}
+
+static CallStatus save_for_app(Call *call) {
+    return choose_for_app(call, FILES_SAVE);
+}
+
+static CallStatus folder_for_app(Call *call) {
+    return choose_for_app(call, FILES_FOLDER);
+}
+
+// In the order of FilesKind
+static const Function FUNCTIONS[] = {
+    { "open", open_for_app, "options?: FileOptions, owner?: integer", "later string[] | error", nullptr, "Opens." },
+    { "save", save_for_app, "options?: FileOptions, owner?: integer", "later string? | error", nullptr, "Saves." },
+    { "folder", folder_for_app, "options?: FileOptions, owner?: integer", "later string? | error", nullptr, "Picks." },
+};
+static const RecordType RECORDS[] = {
+    { "FileType", DIALOG_FILE_TYPE, "As in `ui`." },
+    { "FileOptions", DIALOG_FILE, "As in `ui`." },
+    {},
+};
+
+const Module DIALOG_MODULE = {
+    .name           = "dialog",
+    .help           = "The dialogs for files of `ui`, for an isolated app.",
+    .records        = RECORDS,
+    .functions      = FUNCTIONS,
+    .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
+};

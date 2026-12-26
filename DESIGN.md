@@ -99,14 +99,14 @@ Who grants something should know what it covers. So these rules are strict, and 
 - It is checked twice: its text before anything is opened, so that nobody learns whether a file outside exists, and then the real path of what was opened, because links can lead anywhere.
 - To create, move or delete something, its folder is opened first and stays open. Nobody can replace it meanwhile.
 - `write` fills a new file, which then takes the place of the old one. The new one has the permissions of its folder.
-- An app can always use `data`, which is `%LOCALAPPDATA%\Lunette\<name>`, and read its own folder. Apps with the same name share `data`, until packages have an identity in milestone 6.
+- An app can always use `data`, which is `%LOCALAPPDATA%\Lunette\<name>`, and read its own folder. Your own apps with the same name share `data`. Installed ones have another place, see [Isolation](#isolation).
 - A hard link to a file elsewhere counts as a file of the folder. Creating one needs rights on both sides.
 
 **Processes.**
 - A name is found only in the folders of `PATH`. Windows itself would look in the current folder first.
 - Each argument arrives as it is. Batch files are refused, since `cmd` would read the arguments by rules of its own.
 - The program and all that it starts end when the task is closed or its time is over. It inherits its three pipes and nothing else.
-- Whoever may run `cmd` or `powershell` may do everything. No list of files can change that before milestone 6.
+- Whoever may run `cmd` or `powershell` may do everything. No list of files and no container can change that, so `lunette install` says it.
 
 **Web**, with WinHTTP of Windows, so there is no other library to keep up to date.
 - An entry without `http://` allows only encrypted connections.
@@ -226,6 +226,33 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 
 `zig build bench` measures a frame, `tests/gpu_test.c` and `tests/canvas_test.c` read pixels back from the card. Not tested: cards of AMD and Intel, a PC with two cards, scaling that changes between monitors, a real reset of the card, input methods, real gamepads.
 
+## Isolation
+
+`lunette run` is for your own apps: one process, and the checks of the modules. Apps of others are installed, and run in two processes:
+
+```
+ lunette (the broker)                        lunette isolated (the app)
+ reads app.toml and the files of the app     Lua, windows, graphics, sound
+ fs, net, process, pipe, serial, hid,   <─── calls, cancel, close
+ power, notification, dialogs for files ───> answers
+ can do what the user can                    AppContainer without any capability
+```
+
+- **The wall is Windows, not our checks.** A mistake in Lua, a codec, SDL or a driver gives an attacker a process that can open no file of the user, no network, no other program and no key for the start of Windows. A test does just that from inside, with functions of Windows instead of Lua.
+- **The broker believes nothing.** It reads app.toml itself, and checks every call: the capability, the number and kind of the arguments, objects, sizes. 20,000 random and damaged messages did it no harm.
+- **Modules do not know about it.** Arguments and results are values that the descriptions already explain, so `bind` can send any call. A list in `modules.h` says which modules work outside.
+- **One broker for each running app**, its parent process. It needs no name that others could take, and both end together. The app inherits two pipes, no other handles, and an environment without the variables of the user.
+- **What is installed is a copy**, pinned by the SHA-256 of all its files. If one changes, the app does not start. `install` says what the app may do, and what is new in an update.
+
+What it does not cover:
+
+- Programs that an app may start run outside, as the user.
+- The clipboard, which text fields need. Scripts still need the capability, but code that broke out would not.
+- Reading what all apps of the Microsoft Store can read, such as `C:\Windows` and installed programs.
+- Memory and CPU have no limit of their own. There are no signatures: you decide whether you trust the place an app comes from.
+
+Measured: the start takes about 60 ms longer (window after 174 ms), a call that does not wait takes 45 µs instead of 1 µs, and reading a file of 16 MB 22 ms instead of 8 ms. Drawing, controls and sound are as fast as before, because they stay inside. Not tested: a microphone, gamepads and input methods in the container.
+
 ## Sound
 
 `src/audio/mixer.c` adds up to 64 voices, on the thread of the sound device. The main thread fills a voice, starts it, and then changes only atomic values, such as its volume. So the audio thread takes no lock, allocates nothing, and nothing that Lua does can hold it up.
@@ -257,7 +284,7 @@ Not tested: a device at a real serial port, and reports of a real controller. Th
 - **All is drawn again when something changes**, which takes 2 to 3 ms for a full form. Nothing is drawn otherwise. The caret stops blinking after 20 seconds.
 - **Menus and dialogs are those of Windows**, which know the keyboard, screen readers and several monitors. Menus become dark with a function that Windows does not document; without it they are light. Its dialogs for questions are always light.
 - **Dialogs run on a thread of their own**, as the loop that Windows runs in them would hold up the tasks. Closing the task closes the dialog, also while Windows is still loading it.
-- **A file that the user has chosen still needs a capability.** Choosing it could be enough one day, with the broker of milestone 6.
+- **A file that the user has chosen may be used without a capability**, to read and to write, until the app ends. What counts is where its path led at that moment: if a folder on the way is replaced by a link later, it is refused.
 - **Colors come from Windows**: light or dark, the accent color, and all of them in a contrast theme. An app cannot choose its own, so every app can be read by everyone. Scaling and the size of text also follow Windows, for each monitor.
 - **Setting something from a script posts no event.** Otherwise two controls that follow each other would never stop.
 - **Passwords** are not given to the clipboard, to screen readers or to input methods. Steps by words are off, since they tell about the words.

@@ -4,9 +4,10 @@
 
 typedef struct HandleSlot {
     void             *object;
-    const ObjectType *type; // nullptr: free
-    uint32_t          generation;
-    uint32_t          older, newer; // Indexes plus one. In a free slot `older` is the next free one
+    const ObjectType *type;        // nullptr: free
+    void (*destroy)(void *object); // nullptr: that of the type
+    uint32_t generation;
+    uint32_t older, newer; // Indexes plus one. In a free slot `older` is the next free one
 } HandleSlot;
 
 constexpr uint32_t CAPACITY_MAX = 1 << 24;
@@ -35,6 +36,10 @@ static bool grow(Handles *handles) {
 }
 
 bool handles_add(Handles *handles, const ObjectType *type, void *object, Handle *handle) {
+    return handles_add_with(handles, type, object, nullptr, handle);
+}
+
+bool handles_add_with(Handles *handles, const ObjectType *type, void *object, void (*destroy)(void *), Handle *handle) {
     if (handles->free == 0 && !grow(handles)) {
         return false;
     }
@@ -43,6 +48,7 @@ bool handles_add(Handles *handles, const ObjectType *type, void *object, Handle 
     handles->free     = slot->older;
     slot->object      = object;
     slot->type        = type;
+    slot->destroy     = destroy;
     slot->generation++; // Never 0: a slot is not used again after its last generation
     slot->older = handles->newest;
     slot->newer = 0;
@@ -67,6 +73,9 @@ static bool take_out(Handles *handles, Handle handle, bool is_dropped) {
     }
     const ObjectType *type   = slot->type;
     void             *object = slot->object;
+    void (*destroy)(void *)  = slot->destroy != nullptr              ? slot->destroy
+                               : is_dropped && type->drop != nullptr ? type->drop
+                                                                     : type->destroy;
     if (slot->older != 0) {
         handles->slots[slot->older - 1].newer = slot->newer;
     }
@@ -83,7 +92,7 @@ static bool take_out(Handles *handles, Handle handle, bool is_dropped) {
     }
     handles->count--;
     // Last: it may close or add others, which can move the slots
-    (is_dropped && type->drop != nullptr ? type->drop : type->destroy)(object);
+    destroy(object);
     return true;
 }
 

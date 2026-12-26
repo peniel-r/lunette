@@ -1,5 +1,6 @@
 #include "modules/fs.h"
 #include "base/wide.h"
+#include "kernel/remote.h"
 #include "modules/modules.h"
 
 #include <windows.h>
@@ -43,6 +44,14 @@ static Text folder_at(const FsJob *job, const char *capability, size_t index) {
     return grant != nullptr && index - own < grant->count ? grant->values[index - own] : (Text){};
 }
 
+static bool is_same(const wchar_t *a, const wchar_t *b) {
+    return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
+static bool is_covered(const wchar_t *path, const wchar_t *chosen, bool is_folder) {
+    return is_folder ? path_is_inside(path, chosen) : is_same(path, chosen);
+}
+
 static bool is_all(const FsJob *job, const char *capability) {
     return grant_of(job, capability) != nullptr && grant_of(job, capability)->is_all;
 }
@@ -56,6 +65,11 @@ static bool may_open(FsJob *job, Text path, const wchar_t *full, const char *cap
         Error          ignored = {};
         const wchar_t *folder  = path_expand(&job->job.arena, &job->base, folder_at(job, capability, i), &ignored);
         if (folder != nullptr && path_is_inside(full, folder)) {
+            return true;
+        }
+    }
+    for (const Choice *choice = job->choices; choice != nullptr; choice = choice->next) {
+        if (is_covered(full, choice->full, choice->is_folder)) {
             return true;
         }
     }
@@ -80,6 +94,9 @@ static bool may_use(FsJob *job, Text path, HANDLE file, const char *capability, 
             found                      = real_folder != nullptr && path_is_inside(*real, real_folder);
             CloseHandle(open);
         }
+    }
+    for (const Choice *choice = job->choices; choice != nullptr && !found; choice = choice->next) {
+        found = is_covered(*real, choice->real, choice->is_folder);
     }
     return found || refuse(job, path, capability);
 }
@@ -130,7 +147,27 @@ static bool is_own_root(FsJob *job, const wchar_t *full) {
             return true;
         }
     }
+    for (const Choice *choice = job->choices; choice != nullptr; choice = choice->next) {
+        if (choice->is_folder && is_same(full, choice->full)) {
+            return true;
+        }
+    }
     return false;
+}
+
+// The place of a file that was chosen, where nothing else in its folder may be used. nullptr: it is none
+static const wchar_t *chosen_place(const FsJob *job, const wchar_t *full) {
+    for (const Choice *choice = job->choices; choice != nullptr; choice = choice->next) {
+        if (!choice->is_folder && is_same(full, choice->full)) {
+            return choice->place;
+        }
+    }
+    return nullptr;
+}
+
+static wchar_t *join(Arena *arena, const wchar_t *folder, const wchar_t *name) {
+    bool has_slash = folder[wcslen(folder) - 1] == L'\\';
+    return wide_format(arena, has_slash ? L"%ls%ls" : L"%ls\\%ls", folder, name);
 }
 
 static bool enter(FsJob *job, Text path, Place *place) {
@@ -159,9 +196,16 @@ static bool enter(FsJob *job, Text path, Place *place) {
     if (open == INVALID_HANDLE_VALUE) {
         return fail_path(job, "open", path, GetLastError());
     }
-    if (may_use(job, path, open, WRITE, &real)) {
-        bool has_slash = real[wcslen(real) - 1] == L'\\';
-        *place         = (Place){ open, wide_format(&job->job.arena, has_slash ? L"%ls%ls" : L"%ls\\%ls", real, name) };
+    const wchar_t *chosen = chosen_place(job, full);
+    if (chosen != nullptr && (real = path_of_file(&job->job.arena, open, &job->job.error)) != nullptr) {
+        *place = (Place){ open, join(&job->job.arena, real, name) };
+        if (place->path != nullptr && is_same(place->path, chosen)) {
+            return true;
+        }
+        chosen = nullptr; // A link has come into its way. Perhaps another capability covers that
+    }
+    if (chosen == nullptr && may_use(job, path, open, WRITE, &real)) {
+        *place = (Place){ open, join(&job->job.arena, real, name) };
         if (place->path != nullptr) {
             return true;
         }
@@ -176,7 +220,12 @@ static bool enter(FsJob *job, Text path, Place *place) {
 bool fs_job_read(FsJob *job, size_t most) {
     Job     *base = &job->job;
     wchar_t *real;
-    HANDLE   file = open_existing(job, job->path, GENERIC_READ, READ, &real);
+    if (base->app->outside != nullptr) {
+        return remote_fetch(base, &FS_MODULE.functions[0], job->path, &job->length) &&
+               (job->length <= most ||
+                job_fail(base, "too_large", "read", "%s is larger than %zu MB", job->path.data, most >> 20));
+    }
+    HANDLE file = open_existing(job, job->path, GENERIC_READ, READ, &real);
     if (file == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -497,19 +546,91 @@ static void list_work(Job *base) {
     }
 }
 
-// ---- Functions
+// ---- What the user chooses
 
-static PathBase base_of(const App *app) {
-    return (PathBase){ .app_name = app->package->name, .app_folder = app->package->folder };
+typedef struct {
+    Choice *first;
+} Choices;
+
+static void forget_choices(void *) {} // They lie in memory of the app
+
+static const StateType CHOICES = { .size = sizeof(Choices), .destroy = forget_choices };
+
+Choice *fs_choose(Job *job, Text path, bool is_folder) {
+    PathBase       none   = {};
+    Choice        *choice = job_push(job, sizeof(*choice), alignof(Choice));
+    const wchar_t *full   = path_expand(&job->arena, &none, path, &job->error);
+    wchar_t       *folder = full != nullptr ? wide_format(&job->arena, L"%ls", full) : nullptr;
+    wchar_t       *slash  = folder != nullptr ? wcsrchr(folder, L'\\') : nullptr;
+    if (choice == nullptr || slash == nullptr) {
+        job_fail(job, "no_memory", "choose", "no memory for a path");
+        return nullptr;
+    }
+    slash[1]    = 0;
+    DWORD  all  = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE open = CreateFileW(folder, 0, all, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (open == INVALID_HANDLE_VALUE) {
+        job_fail_os(job, "choose", GetLastError());
+        return nullptr;
+    }
+    const wchar_t *real = path_of_file(&job->arena, open, &job->error);
+    CloseHandle(open);
+    *choice       = (Choice){ .full = full, .is_folder = is_folder };
+    choice->place = choice->real = real != nullptr ? join(&job->arena, real, full + (slash - folder) + 1) : nullptr;
+    // If there is something already, it may be a link
+    open = CreateFileW(full, 0, all, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (open != INVALID_HANDLE_VALUE) {
+        choice->real = path_of_file(&job->arena, open, &job->error);
+        CloseHandle(open);
+    }
+    if (choice->place == nullptr || choice->real == nullptr) {
+        job_fail(job, "no_memory", "choose", "no memory for a path");
+        return nullptr;
+    }
+    return choice;
 }
+
+bool fs_keep_choice(App *app, const Choice *choice) {
+    if (choice == nullptr) {
+        return true;
+    }
+    Choices *choices = app_state(app, &CHOICES);
+    if (choices == nullptr) {
+        return false;
+    }
+    for (const Choice *old = choices->first; old != nullptr; old = old->next) {
+        if (old->is_folder == choice->is_folder && is_same(old->full, choice->full) &&
+            is_same(old->place, choice->place) && is_same(old->real, choice->real)) {
+            return true; // Whoever saves a file a hundred times has chosen one
+        }
+    }
+    Choice *kept = arena_push(&app->kept, sizeof(*kept), alignof(Choice));
+    if (kept == nullptr) {
+        return false;
+    }
+    *kept = (Choice){ .next      = choices->first,
+                      .full      = wide_format(&app->kept, L"%ls", choice->full),
+                      .place     = wide_format(&app->kept, L"%ls", choice->place),
+                      .real      = wide_format(&app->kept, L"%ls", choice->real),
+                      .is_folder = choice->is_folder };
+    if (kept->full == nullptr || kept->place == nullptr || kept->real == nullptr) {
+        return false;
+    }
+    choices->first = kept;
+    return true;
+}
+
+// ---- Functions
 
 void *fs_job_create(Call *call, size_t size, Text path, void (*work)(Job *)) {
     FsJob *job = job_create(call, size, work);
     if (job != nullptr) {
-        job->base  = base_of(call->app);
-        job->read  = app_grant(call->app, READ);
-        job->write = app_grant(call->app, WRITE);
-        job->path  = job_copy(&job->job, path);
+        job->base              = package_base(call->app->package);
+        job->read              = app_grant(call->app, READ);
+        job->write             = app_grant(call->app, WRITE);
+        const Choices *choices = app_state(call->app, &CHOICES);
+        job->choices           = choices != nullptr ? choices->first : nullptr;
+        job->path              = job_copy(&job->job, path);
     }
     return job;
 }
@@ -577,7 +698,7 @@ static CallStatus fs_copy(Call *call) {
 }
 
 static CallStatus fs_path(Call *call) {
-    PathBase       base = base_of(call->app);
+    PathBase       base = package_base(call->app->package);
     const wchar_t *full = path_expand(&call->app->call, &base, call->arguments[0].text, &call->error);
     Text           text = full != nullptr ? path_plain(&call->app->call, full) : (Text){};
     if (full != nullptr && text.data == nullptr) {
@@ -624,7 +745,9 @@ const Module FS_MODULE = {
     .name = "fs",
     .help = "Files and folders. A path starts with a drive such as `C:/`, a server, or one of these names: `data` for "
             "files of the app itself, `app` for the folder of the app, `temp`, `home`, `desktop`, `documents`, "
-            "`downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`.",
+            "`downloads`, `music`, `pictures`, `videos`. An app may always use `data`, and read `app`. What the user "
+            "picks in a dialog of `ui` may be read and "
+            "written as well, until the app ends.",
     .records        = RECORDS,
     .scopes         = SCOPES,
     .functions      = FUNCTIONS,

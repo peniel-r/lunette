@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 5 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, play and record sound, talk to serial ports and HID devices, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Isolation for apps of others comes next: see [PLAN.md](PLAN.md).
+**Status:** milestone 6 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, play and record sound, talk to serial ports and HID devices, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Apps of others run in a container of Windows, which keeps them from everything that you did not allow: see [DESIGN.md](DESIGN.md#isolation). What comes next is in [PLAN.md](PLAN.md).
 
 ```lua
 local progress = ui.progress { label = "Copied" }
@@ -28,6 +28,8 @@ window = assert(ui.window({ title = "Copy" }, {
 An app is a folder with `app.toml` and `main.lua`:
 
 ```powershell
+lunette install examples/comets               # an app of others: shows what it may do, and copies it
+lunette start comets                          # runs it in a container
 lunette check examples/hello                 # looks for mistakes, also misspelled names, without running it
 lunette run examples/hello Ada Grace
 lunette run examples/settings                # a window with settings

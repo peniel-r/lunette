@@ -10,8 +10,9 @@
 #include <wchar.h>
 
 typedef struct {
-    const char *app_name;   // For "data", where the app keeps its own files
-    const char *app_folder; // For "app". nullptr: there is none
+    const char *app_name;    // For "data", where the app keeps its own files
+    const char *app_folder;  // For "app". nullptr: there is none
+    const char *data_folder; // For "data", and it exists. nullptr: one with the name of the app
 } PathBase;
 
 // Whether it is well written. Asks nothing from Windows

@@ -1,10 +1,15 @@
 #include "run.h"
 #include "base/log.h"
 #include "bind/bind.h"
+#include "kernel/broker.h"
+#include "kernel/remote.h"
 #include "modules/modules.h"
+#include "platform/container.h"
 
 #include <lauxlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
 
 constexpr size_t PACKAGE_RESERVE = 64 << 20; // More than package_open reads
 
@@ -23,21 +28,32 @@ static void complain(const char *name, const char *message) {
     log_write(name, "error", text_of(message));
 }
 
-static bool start(Running *running, const char *folder) {
-    Error error = {};
-    bool  ok    = arena_create(&running->arena, PACKAGE_RESERVE);
-    ok          = ok && package_open(&running->package, &running->arena, folder, MODULES, MODULE_COUNT, &error);
-    ok          = ok && app_open(&running->app, &running->package);
+static void complain_start(const Error *error) {
+    char text[sizeof(error->message) + 64];
+    snprintf(text, sizeof(text), "%s: %s", error->code != nullptr ? error->op : "start",
+             error->code != nullptr ? error->message : "Windows has no memory for the app");
+    complain("lunette", text);
+}
+
+// The package is there. `outside` is nullptr for an app that is not isolated
+static bool start_app(Running *running, Remote *outside, Error *error) {
+    bool ok              = app_open(&running->app, &running->package);
+    running->app.outside = outside;
     if (ok) {
         running->host = host_create(&LIMITS);
         scheduler_open(&running->scheduler, running->host, &running->app);
-        ok = running->host != nullptr && bind_modules(&running->scheduler, MODULES, MODULE_COUNT, &error);
+        ok = running->host != nullptr && bind_modules(&running->scheduler, MODULES, MODULE_COUNT, error);
     }
+    return ok;
+}
+
+static bool start(Running *running, const char *folder) {
+    Error error = {};
+    bool  ok    = arena_create(&running->arena, PACKAGE_RESERVE) &&
+                  package_open(&running->package, &running->arena, folder, MODULES, MODULE_COUNT, &error) &&
+                  start_app(running, nullptr, &error);
     if (!ok) {
-        char text[sizeof(error.message) + 64];
-        snprintf(text, sizeof(text), "%s: %s", error.code != nullptr ? error.op : "start",
-                 error.code != nullptr ? error.message : "Windows has no memory for the app");
-        complain("lunette", text);
+        complain_start(&error);
     }
     return ok;
 }
@@ -81,12 +97,135 @@ static bool start_main(Running *running, Arguments arguments) {
     return running->scheduler.main != nullptr;
 }
 
+static bool run_to_end(Running *running, bool ok, Arguments arguments) {
+    ok = ok && start_main(running, arguments);
+    while (ok && scheduler_turn(&running->scheduler, true) && !running->scheduler.main_failed) {}
+    stop(running);
+    return ok && running->scheduler.failures == 0; // Closing tasks can fail as well
+}
+
 bool run_app(const char *folder, const char *const *arguments, int count) {
     Running running = {};
-    bool    ok      = start(&running, folder) && start_main(&running, (Arguments){ arguments, count });
-    while (ok && scheduler_turn(&running.scheduler, true) && !running.scheduler.main_failed) {}
-    stop(&running);
-    return ok && running.scheduler.failures == 0; // Closing tasks can fail as well
+    return run_to_end(&running, start(&running, folder), (Arguments){ arguments, count });
+}
+
+// ---- In two processes. This one can do what the user can, and does it for the other one
+
+static bool open_pipes(Wire *mine, Wire *other) {
+    return CreatePipe(&mine->in, &other->out, nullptr, 0) && CreatePipe(&other->in, &mine->out, nullptr, 0);
+}
+
+static void close_wire(Wire *wire) {
+    if (wire->in != nullptr) {
+        CloseHandle(wire->in);
+    }
+    if (wire->out != nullptr) {
+        CloseHandle(wire->out);
+    }
+    *wire = (Wire){};
+}
+
+static bool send_start(const Wire *wire, const Package *package, Arguments arguments) {
+    WireWriter body = {};
+    package_write(package, &body);
+    writer_number(&body, (uint64_t)arguments.count);
+    for (int i = 0; i < arguments.count; i++) {
+        writer_text(&body, text_of(arguments.texts[i]));
+    }
+    bool ok = !body.failed && wire_send(wire, (Message){ .kind = MESSAGE_START }, &body);
+    writer_free(&body);
+    return ok;
+}
+
+static bool start_inside(Container *container, const Isolation *isolation, const App *app, Wire *other, Error *error) {
+    wchar_t          in[24], out[24];
+    const wchar_t   *arguments[] = { L"isolated", in, out, nullptr };
+    ContainerOptions options     = { .name           = isolation->container,
+                                     .title          = L"Lunette",
+                                     .arguments      = arguments,
+                                     .handles        = { other->in, other->out },
+                                     .has_microphone = app_may(app, "audio.record"),
+                                     .is_open        = isolation->is_open };
+    swprintf(in, 24, L"%llu", (unsigned long long)(uintptr_t)other->in);
+    swprintf(out, 24, L"%llu", (unsigned long long)(uintptr_t)other->out);
+    return container_start(container, &options, error);
+}
+
+bool run_isolated(const Isolation *isolation, const char *const *arguments, int count) {
+    Arena     arena   = {};
+    Package   package = {};
+    App       app     = {};
+    WireTable table;
+    Error     error = {};
+    Wire      mine = {}, other = {};
+    Container container = {};
+    DWORD     code      = 1;
+    bool      ok        = arena_create(&arena, PACKAGE_RESERVE) &&
+                          package_open(&package, &arena, isolation->folder, MODULES, MODULE_COUNT, &error);
+    package.data        = isolation->data;
+    ok = ok && app_open(&app, &package) && wire_table(&table, &arena, OUTSIDE_MODULES, OUTSIDE_COUNT, &error) &&
+         open_pipes(&mine, &other) && start_inside(&container, isolation, &app, &other, &error);
+    if (ok) {
+        close_wire(&other); // Only the app has them now, so its end is noticed
+        app.served = container.id;
+        ok         = send_start(&mine, &package, (Arguments){ arguments, count });
+        if (ok) {
+            broker_serve(&app, &mine, &table);
+            close_wire(&mine);
+            WaitForSingleObject(container.process, INFINITE);
+        }
+        ok = GetExitCodeProcess(container.process, &code) && code == 0 && ok;
+    } else {
+        complain_start(&error);
+    }
+    container_close(&container);
+    close_wire(&mine);
+    close_wire(&other);
+    if (app.loop != nullptr) {
+        app_close(&app);
+    }
+    arena_destroy(&arena);
+    return ok;
+}
+
+bool run_inside(const char *in, const char *out) {
+    Running   running = {};
+    Wire      wire    = { (HANDLE)(uintptr_t)strtoull(in, nullptr, 10), (HANDLE)(uintptr_t)strtoull(out, nullptr, 10) };
+    WireTable table;
+    Message   message;
+    char     *body  = nullptr;
+    Error     error = {};
+    if (!wire_receive(&wire, &message, &body) || message.kind != MESSAGE_START) {
+        fputs("lunette starts this command by itself\n", stderr);
+        free(body);
+        return false;
+    }
+    WireReader   reader = { .data = body, .left = message.size };
+    Remote      *remote = nullptr;
+    const char **texts  = nullptr;
+    int          count  = 0;
+    bool         ok     = arena_create(&running.arena, PACKAGE_RESERVE) &&
+                          package_read(&running.package, &running.arena, &reader, MODULES, MODULE_COUNT, &error) &&
+                          wire_table(&table, &running.arena, OUTSIDE_MODULES, OUTSIDE_COUNT, &error);
+    if (ok) {
+        count = (int)reader_number(&reader);
+        texts = arena_push(&running.arena, (size_t)count * sizeof(char *), alignof(char *));
+        for (int i = 0; i < count && texts != nullptr; i++) {
+            texts[i] = reader_text(&reader).data;
+        }
+        ok = texts != nullptr && reader_end(&reader) && (remote = remote_open(&wire, &table)) != nullptr &&
+             start_app(&running, remote, &error);
+    }
+    if (!ok) {
+        complain_start(&error);
+    }
+    Arena arena   = running.arena; // The last ones that need it are the broker's descriptions
+    running.arena = (Arena){};
+    ok            = run_to_end(&running, ok, (Arguments){ texts, count });
+    remote_close(remote);
+    arena_destroy(&arena);
+    free(body);
+    return ok;
 }
 
 // ---- Checking

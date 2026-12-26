@@ -222,7 +222,7 @@ static void open_work(Job *base) {
 static ProcessJob *create(Call *call, void (*work)(Job *)) {
     ProcessJob *job = job_create(call, sizeof(*job), work);
     if (job != nullptr) {
-        job->base  = (PathBase){ .app_name = call->app->package->name, .app_folder = call->app->package->folder };
+        job->base  = package_base(call->app->package);
         job->grant = app_grant(call->app, RUN);
     }
     return job;

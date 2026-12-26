@@ -148,6 +148,9 @@ static wchar_t *root_folder(Arena *arena, const PathBase *base, size_t root, Err
         folder[length - (length > 3)] = 0;
         return wide_format(arena, L"%ls", folder);
     }
+    if (base->data_folder != nullptr) {
+        return wide_from(arena, text_of(base->data_folder), error);
+    }
     wchar_t *local = known_folder(arena, &ROOTS[root].id, error);
     wchar_t *ours  = local != nullptr ? wide_format(arena, L"%ls\\Lunette", local) : nullptr;
     wchar_t *data  = ours != nullptr ? wide_format(arena, L"%ls\\%hs", ours, base->app_name) : nullptr;
