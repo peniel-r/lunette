@@ -6,10 +6,16 @@
 #include <io.h>
 #include <windows.h>
 
+// What shaders of apps include
+static const char SHADER_FILE[] = {
+#embed "gpu/shaders/lunette.hlsli"
+};
+
 static const char USAGE[] = "lunette run <folder> [arguments]   Runs an app, a folder with app.toml and main.lua\n"
                             "lunette check <folder>             Looks for mistakes in an app without running it\n"
                             "lunette doc reference              Writes what scripts can use, as Markdown\n"
-                            "lunette doc types                  The same for editors, as types\n";
+                            "lunette doc types                  The same for editors, as types\n"
+                            "lunette doc shader                 Writes the file that shaders of apps include\n";
 
 // lunette.manifest makes the arguments UTF-8
 int main(int argc, char **argv) {
@@ -27,6 +33,8 @@ int main(int argc, char **argv) {
         ok = reference_write_markdown(stdout, MODULES, MODULE_COUNT, &error);
     } else if (strcmp(command, "doc") == 0 && argc == 3 && strcmp(what, "types") == 0) {
         ok = reference_write_types(stdout, MODULES, MODULE_COUNT, &error);
+    } else if (strcmp(command, "doc") == 0 && argc == 3 && strcmp(what, "shader") == 0) {
+        ok = fwrite(SHADER_FILE, 1, sizeof(SHADER_FILE), stdout) == sizeof(SHADER_FILE);
     } else {
         fputs(USAGE, stderr);
     }

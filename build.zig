@@ -42,6 +42,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/gpu/driver.c",
     "src/gpu/gpu.c",
     "src/gpu/polygon.c",
+    "src/gpu/shader.c",
     "src/ui/accessible.c",
     "src/ui/canvas.c",
     "src/ui/canvas_input.c",
@@ -105,6 +106,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/gpu/driver.h",
     "src/gpu/gpu.h",
     "src/gpu/polygon.h",
+    "src/gpu/shader.h",
     "src/gpu/shaders/canvas_pixel.dxil",
     "src/gpu/shaders/canvas_vertex.dxil",
     "src/render/render.h",
@@ -233,21 +235,13 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    const check = b.addRunArtifact(lunette);
-    check.addArg("check");
-    check.addDirectoryArg(b.path("examples/hello"));
-    check.expectStdOutEqual("hello: 2 files are fine\n");
-    const check_wmstack = b.addRunArtifact(lunette);
-    check_wmstack.addArg("check");
-    check_wmstack.addDirectoryArg(b.path("examples/wmstack"));
-    check_wmstack.expectStdOutEqual("wmstack: 1 file is fine\n");
-    test_step.dependOn(&check_wmstack.step);
-    const check_settings = b.addRunArtifact(lunette);
-    check_settings.addArg("check");
-    check_settings.addDirectoryArg(b.path("examples/settings"));
-    check_settings.expectStdOutEqual("settings: 1 file is fine\n");
-    test_step.dependOn(&check_settings.step);
-    test_step.dependOn(&check.step);
+    for ([_][2][]const u8{ .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "water", "1 file is" }, .{ "wmstack", "1 file is" } }) |example| {
+        const check = b.addRunArtifact(lunette);
+        check.addArg("check");
+        check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));
+        check.expectStdOutEqual(b.fmt("{s}: {s} fine\n", .{ example[0], example[1] }));
+        test_step.dependOn(&check.step);
+    }
 
     // The reference is written from the descriptions of the modules
     const docs_step = b.step("docs", "Write docs/reference.md and docs/types.lua");

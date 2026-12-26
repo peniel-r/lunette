@@ -7,6 +7,7 @@
 #define LUNETTE_DRAW_H
 
 #include "gpu/picture.h"
+#include "gpu/shader.h"
 #include "kernel/handle.h"
 
 typedef struct Draw Draw;
@@ -36,7 +37,13 @@ typedef struct {
     Picture *picture;      // Held until the frame after the next. nullptr for shapes
     uint64_t version;      // Of the picture. 0 for texts, whose places never get another one
     uint32_t first, count; // Indices
+    uint32_t look;         // The number of a Look, from 1. 0: none
 } Batch;
+
+typedef struct {
+    Shader *shader; // Held like a picture
+    float   values[SHADER_VALUES_MAX];
+} Look;
 
 typedef struct {
     float           width, height, scale; // `scale`: pixels for each unit
@@ -44,6 +51,7 @@ typedef struct {
     const Vertex   *vertices;
     const uint32_t *indices;
     const Batch    *batches;
+    const Look     *looks;
     size_t          vertex_count, index_count, batch_count;
 } Frame;
 
@@ -54,12 +62,14 @@ void  draw_begin(Draw *draw, float width, float height, float scale, uint32_t ba
 Frame draw_frame(const Draw *draw);   // Valid until something else is recorded
 bool  draw_is_same(const Draw *draw); // As the frame before
 
-bool draw_push(Draw *draw, const char **reason); // Remembers the place, alpha and the clip
+bool draw_push(Draw *draw, const char **reason); // Remembers the place, alpha, the clip and the shader
 bool draw_pop(Draw *draw, const char **reason);
 bool draw_move(Draw *draw, double x, double y, const char **reason);
 bool draw_rotate(Draw *draw, double radians, const char **reason);
 bool draw_scale(Draw *draw, double x, double y, const char **reason);
 bool draw_alpha(Draw *draw, double alpha, const char **reason); // Multiplies the one that there is
+// Everything after this is drawn with a shader of the app, until the pop. nullptr: with none. Values left out are 0
+bool draw_shader(Draw *draw, Shader *shader, const double *values, size_t count, const char **reason);
 // x, y, width, height. Nothing outside is drawn until the pop. A rotated one is not possible
 bool draw_clip(Draw *draw, const double box[static 4], const char **reason);
 

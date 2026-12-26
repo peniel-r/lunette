@@ -160,6 +160,19 @@ static CallStatus test_move(Call *call) {
     return CALL_OK;
 }
 
+static const char SWAP[] = {
+#embed "shaders/swap.dxil"
+};
+static const char VALUES[] = {
+#embed "shaders/values.dxil"
+};
+static const char OTHER[] = {
+#embed "shaders/other.dxil"
+};
+static const char VERTEX[] = {
+#embed "../src/gpu/shaders/canvas_vertex.dxil"
+};
+
 static const Function FUNCTIONS[] = {
     { "mouse_by", test_mouse_by, "dx: number, dy: number", "", nullptr, "." },
     { "wheel", test_wheel, "delta: integer, sideways: boolean", "", nullptr, "." },
@@ -203,6 +216,10 @@ static const Module TEST_MODULE = { .name           = "test",
 #define UNTIL                                                                                                          \
     "local function until_true(f) local t = time.now() while not f() do time.sleep(0.005)\n"                           \
     "if time.now() - t > 5 then error('it takes too long', 2) end end end\n"
+
+#define SHADERS                                                                                                        \
+    "local function load(data) assert(fs.write(ROOT .. 'in/x.dxil', data)) return gpu.load_shader(ROOT .. "            \
+    "'in/x.dxil') end local function shader(data) return assert(load(data)) end\n"
 
 // Lua that makes PNG files, without compression
 #define PNG                                                                                                            \
@@ -540,6 +557,60 @@ static const Script SCRIPTS[] = {
       "assert(not ok and e.code == 'lost') local a = n until_true(function() return n > a + 2 end)\n"
       "p:close() w:close()",
       nullptr },
+    { "a shader changes what is drawn, and keeps the edges",
+      PNG PIXEL UNTIL SHADERS
+      "local s, n = shader(SWAP), 0 assert(fs.write(ROOT .. 'in/four.png', FOUR)) local p = "
+      "assert(gpu.load_picture(ROOT .. 'in/four.png', false))\n"
+      "local w = open { ui.canvas { width = 100, height = 100, background = '#000000', on_frame = function(g) g:push() "
+      "g:shader(s) g:rect(0, 0, 40, 40, '#ff8000', 20) g:picture(p, 50, 0, 40, 40) g:pop() g:rect(0, 50, 9, 9, "
+      "'#ff8000') g:shader(s) g:rect(20, 50, 9, 9, '#ff8000') g:shader() g:rect(40, 50, 9, 9, '#ff8000') n = n + 1 end "
+      "} } until_true(function() return n > 1 end)\n"
+      "same(pixel(20, 20), '#0080ff') same(pixel(1, 1), '#000000') same(pixel(51, 1), '#0000ff') same(pixel(51, 39), "
+      "'#ff0000') same(pixel(4, 54), '#ff8000') same(pixel(24, 54), '#0080ff') same(pixel(44, 54), '#ff8000') "
+      "w:close()",
+      nullptr },
+    { "the numbers of a shader",
+      PIXEL UNTIL SHADERS
+      "local s, n, all = shader(VALUES), 0, {} for i = 1, 16 do all[i] = 0 end all[1], all[6], all[16] = 1, 0.2, 0.6\n"
+      "local w = open { ui.canvas { width = 100, height = 100, on_frame = function(g) g:shader(s, all) g:rect(0, 0, "
+      "100, "
+      "50, '#ffffff') g:shader(s, { 0.4 }) g:rect(0, 50, 100, 50, '#ffffff') n = n + 1 end } } until_true(function() "
+      "return n > 1 end)\n"
+      "same(pixel(9, 9), '#ff3399') same(pixel(9, 60), '#660000') same(pixel(80, 20):sub(1, 5), '#cd34') test.dpi(192) "
+      "local a = n until_true(function() return n > a + 1 end) same(pixel(160, 40):sub(1, 5), '#cd34') w:close()",
+      nullptr },
+    { "a shader that is closed while it is used",
+      PIXEL UNTIL SHADERS
+      "local n = 0 local a = shader(SWAP) local w = open { ui.canvas { background = '#000000', on_frame = "
+      "function(g) "
+      "if a then g:shader(a) a:close() a = nil g:rect(0, 0, 9, 9, '#ff0000') end n = n + 1 end } } "
+      "until_true(function() return n > 3 end) w:close()",
+      nullptr },
+    { "shaders are lost with the device",
+      UNTIL SHADERS
+      "local s, n = shader(SWAP), 0 local w = open { ui.canvas { on_frame = function(g) g:shader(s) g:rect(0, 0, 9, 9, "
+      "'#ff0000') n = n + 1 end } } until_true(function() return n > 1 end) same(s:is_lost(), false) test.lose() "
+      "same(s:is_lost(), true) local a = n until_true(function() return n > a + 2 end) s:close() w:close()",
+      nullptr },
+    { "files that are no shaders",
+      SHADERS
+      "local function refused(data, code, what) local s, e = load(data) if s or e.code ~= code then error(what .. ': ' "
+      ".. "
+      "tostring(e and e.code .. e.message), 2) end return e.message end\n"
+      "refused('', 'invalid', 'empty') refused('text', 'invalid', 'text') refused(('x'):rep(5000), 'invalid', 'x') "
+      "refused('DXBC' .. ('\\0'):rep(100), 'invalid', 'zeros')\n"
+      "assert(refused(VERTEX, 'invalid', 'vertex'):find('pixel shader')) refused(OTHER, 'invalid', 'other registers') "
+      "refused(SWAP .. 'x', 'invalid', 'longer') refused(SWAP:sub(1, 4) .. ('\\0'):rep(16) .. SWAP:sub(21), 'invalid', "
+      "'not signed')\n"
+      "for i = 0, #SWAP - 1, 10 do refused(SWAP:sub(1, i), 'invalid', 'cut at ' .. i) end\n"
+      "refused(('x'):rep(1024 * 1024 + 1), 'too_large', 'large') local s, e = gpu.load_shader(ROOT .. 'out/x.dxil') "
+      "assert(not s and e.code == 'denied')",
+      nullptr },
+    { "17 numbers for a shader",
+      SHADERS
+      "local s = shader(SWAP) open { ui.canvas { on_frame = function(g) g:shader(s, { 1, 2, 3, 4, 5, 6, 7, 8, 9, "
+      "10, 11, 12, 13, 14, 15, 16, 17 }) end } }",
+      "at most 16 numbers" },
     { "a part outside of the picture",
       "local p = assert(gpu.picture(4, 4)) open { ui.canvas { on_frame = function(g) g:picture(p, 0, 0, 9, 9, { from = "
       "{ 2, 2, 3, 1 } }) end } }",
@@ -713,13 +784,22 @@ int main(int argc, char **argv) {
     snprintf(in, sizeof(in), "%s/in", g_root);
     Text    folder   = text_of(in);
     Grant   grants[] = { { .capability = "fs.read", .values = &folder, .count = 1 },
-                         { .capability = "fs.write", .values = &folder, .count = 1 } };
-    Package package  = { .name = "canvas-test", .grants = grants, .grant_count = 2 };
+                         { .capability = "fs.write", .values = &folder, .count = 1 },
+                         { .capability = "gpu.shaders", .is_all = true } };
+    Package package  = { .name = "canvas-test", .grants = grants, .grant_count = 3 };
     if (running_start_with(&running, &package, ALL, 7)) {
         g_app        = &running.app;
         lua_State *L = host_state(running.host);
         lua_pushfstring(L, "%s/", g_root);
         lua_setglobal(L, "ROOT");
+        lua_pushlstring(L, SWAP, sizeof(SWAP));
+        lua_setglobal(L, "SWAP");
+        lua_pushlstring(L, VALUES, sizeof(VALUES));
+        lua_setglobal(L, "VALUES");
+        lua_pushlstring(L, OTHER, sizeof(OTHER));
+        lua_setglobal(L, "OTHER");
+        lua_pushlstring(L, VERTEX, sizeof(VERTEX));
+        lua_setglobal(L, "VERTEX");
         for (size_t i = 0; i < COUNT; i++) {
             if (argc < 2 || strstr(all[i].what, argv[1]) != nullptr) {
                 run_script(&running, &all[i]);

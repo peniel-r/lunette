@@ -178,6 +178,11 @@ static const Script SCRIPTS[] = {
       "e:set_text(('line\\n'):rep(500)) same(test.offset '#11', 0) test.key 'Ctrl+End' assert(test.offset '#11' > "
       "5000) test.key 'PageUp' w:close()",
       nullptr },
+    { "a window without a space around its controls",
+      "local w = open({ ui.list { items = {}, grow = true } }, { width = 300, height = 200, padding = 0 }) wait() "
+      "local "
+      "b = test.box('#12') same(b[1], 0) same(b[2], 0) same(b[3], 300) same(b[4], 200) w:close()",
+      nullptr },
     { "switches and check boxes",
       "local on local s, c = ui.switch { text = 'S', on_change = function(v) on = v end }, ui.check { text = 'C', on = "
       "true }\n"

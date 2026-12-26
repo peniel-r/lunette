@@ -1,0 +1,5 @@
+name = "water"
+
+# A shader is a program for the graphics card, so an app has to ask for it
+[capabilities]
+"gpu.shaders" = true

@@ -739,7 +739,7 @@ static CallStatus control_add_child(Call *call) {
 // ---- Windows
 
 static CallStatus ui_window(Call *call) {
-    enum { TITLE, WIDTH_OF, HEIGHT_OF, RESIZABLE, ON_CLOSE, MENUS };
+    enum { TITLE, WIDTH_OF, HEIGHT_OF, RESIZABLE, SPACE, ON_CLOSE, MENUS };
     const Value  *fields  = call->arguments[0].list.items;
     WindowOptions options = { .title        = fields[TITLE].text,
                               .is_resizable = fields[RESIZABLE].kind != VALUE_BOOLEAN || fields[RESIZABLE].boolean,
@@ -754,6 +754,9 @@ static CallStatus ui_window(Call *call) {
     }
     content->gap     = 12;
     content->padding = 16;
+    if (!read_size(call, &fields[SPACE], "padding", &content->padding)) {
+        return refuse(content, CALL_MISUSE);
+    }
     content->grows = content->scrolls = true;
     if (call->arguments[1].kind == VALUE_LIST && !add_all(call, content, &call->arguments[1])) {
         return refuse(content, CALL_MISUSE);
@@ -820,9 +823,10 @@ static CallStatus ui_choose_folder(Call *call) {
 
 static const RecordType RECORDS[] = {
     { "WindowOptions",
-      "title: string, width?: number, height?: number, resizable?: boolean, on_close?: function, menus?: MenuItem[]",
+      "title: string, width?: number, height?: number, resizable?: boolean, padding?: number, on_close?: function, "
+      "menus?: MenuItem[]",
       "Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. "
-      "With "
+      "`padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With "
       "`on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` "
       "are at the top, each with `items`." },
     { "MenuItem",

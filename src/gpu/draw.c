@@ -15,6 +15,7 @@ typedef struct {
 typedef struct {
     Matrix   matrix;
     float    alpha;
+    uint32_t look; // As in Batch
     PixelBox clip;
 } State;
 
@@ -26,7 +27,7 @@ typedef struct {
 typedef struct {
     float    width, height, scale;
     uint32_t background;
-    Items    vertices, indices, batches;
+    Items    vertices, indices, batches, looks;
 } Record;
 
 struct Draw {
@@ -67,11 +68,14 @@ static bool make_room(App *app, Items *items, size_t more, size_t size) {
     return true;
 }
 
-static void drop_batches(Items *batches) {
-    for (size_t i = 0; i < batches->count; i++) {
-        picture_release(((Batch *)batches->items)[i].picture);
+static void drop_batches(Record *record) {
+    for (size_t i = 0; i < record->batches.count; i++) {
+        picture_release(((Batch *)record->batches.items)[i].picture);
     }
-    batches->count = 0;
+    for (size_t i = 0; i < record->looks.count; i++) {
+        shader_release(((Look *)record->looks.items)[i].shader);
+    }
+    record->batches.count = record->looks.count = 0;
 }
 
 Draw *draw_create(App *app) {
@@ -87,10 +91,11 @@ void draw_destroy(Draw *draw) {
         return;
     }
     for (int i = 0; i < 2; i++) {
-        drop_batches(&draw->records[i].batches);
+        drop_batches(&draw->records[i]);
         free_items(draw->app, &draw->records[i].vertices, sizeof(Vertex));
         free_items(draw->app, &draw->records[i].indices, sizeof(uint32_t));
         free_items(draw->app, &draw->records[i].batches, sizeof(Batch));
+        free_items(draw->app, &draw->records[i].looks, sizeof(Look));
     }
     app_free(draw->app, draw, sizeof(*draw));
 }
@@ -106,7 +111,7 @@ void draw_begin(Draw *draw, float width, float height, float scale, uint32_t bac
     draw->depth            = 0;
     Record *record         = &draw->records[draw->current];
     record->vertices.count = record->indices.count = 0;
-    drop_batches(&record->batches);
+    drop_batches(record);
     record->width      = width;
     record->height     = height;
     record->scale      = scale;
@@ -130,6 +135,7 @@ Frame draw_frame(const Draw *draw) {
         .vertices     = record->vertices.items,
         .indices      = record->indices.items,
         .batches      = record->batches.items,
+        .looks        = record->looks.items,
         .vertex_count = record->vertices.count,
         .index_count  = record->indices.count,
         .batch_count  = record->batches.count,
@@ -143,8 +149,8 @@ static bool are_same(const Items *a, const Items *b, size_t size) {
 bool draw_is_same(const Draw *draw) {
     const Record *a = &draw->records[0], *b = &draw->records[1];
     return a->width == b->width && a->height == b->height && a->scale == b->scale && a->background == b->background &&
-           are_same(&a->batches, &b->batches, sizeof(Batch)) && are_same(&a->indices, &b->indices, sizeof(uint32_t)) &&
-           are_same(&a->vertices, &b->vertices, sizeof(Vertex));
+           are_same(&a->batches, &b->batches, sizeof(Batch)) && are_same(&a->looks, &b->looks, sizeof(Look)) &&
+           are_same(&a->indices, &b->indices, sizeof(uint32_t)) && are_same(&a->vertices, &b->vertices, sizeof(Vertex));
 }
 
 // ---- Mistakes
@@ -255,6 +261,31 @@ bool draw_alpha(Draw *draw, double alpha, const char **reason) {
     return true;
 }
 
+bool draw_shader(Draw *draw, Shader *shader, const double *values, size_t count, const char **reason) {
+    Record *record = &draw->records[draw->current];
+    Look    look   = { .shader = shader };
+    if (count > (size_t)SHADER_VALUES_MAX) {
+        return refuse(reason, "a shader has at most 16 numbers");
+    }
+    for (size_t i = 0; i < count; i++) {
+        look.values[i] = (float)values[i];
+    }
+    if (shader == nullptr) {
+        state_of(draw)->look = 0;
+        return true;
+    }
+    const Look *last = record->looks.count > 0 ? (Look *)record->looks.items + record->looks.count - 1 : nullptr;
+    if (last == nullptr || memcmp(last, &look, sizeof(look)) != 0) {
+        if (!make_room(draw->app, &record->looks, 1, sizeof(Look))) {
+            return refuse(reason, "no memory for more in this frame");
+        }
+        shader_hold(shader);
+        ((Look *)record->looks.items)[record->looks.count++] = look;
+    }
+    state_of(draw)->look = (uint32_t)record->looks.count;
+    return true;
+}
+
 static int32_t clamp_pixel(double value, int32_t low, int32_t high) {
     return value <= low ? low : value >= high ? high : (int32_t)lround(value);
 }
@@ -301,10 +332,11 @@ static bool take_room(Draw *draw, Picture *picture, uint64_t version, size_t ver
         return refuse(reason, "no memory for more in this frame");
     }
     const PixelBox *clip  = &state_of(draw)->clip;
+    uint32_t        look  = state_of(draw)->look;
     Batch          *batch = (Batch *)record->batches.items + record->batches.count;
     if (record->batches.count == 0 || batch[-1].picture != picture || batch[-1].version != version ||
-        memcmp(&batch[-1].clip, clip, sizeof(*clip)) != 0) {
-        *batch         = (Batch){ .clip = *clip, .first = (uint32_t)record->indices.count };
+        batch[-1].look != look || memcmp(&batch[-1].clip, clip, sizeof(*clip)) != 0) {
+        *batch         = (Batch){ .clip = *clip, .first = (uint32_t)record->indices.count, .look = look };
         batch->picture = picture != nullptr ? picture_hold(picture) : nullptr;
         batch->version = version;
         record->batches.count++;

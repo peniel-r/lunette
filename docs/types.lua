@@ -219,6 +219,12 @@ local Picture = {}
 ---Closes it. Closing it again does nothing.
 function Picture:close() end
 
+---@class Shader
+local Shader = {}
+
+---Closes it. Closing it again does nothing.
+function Shader:close() end
+
 ---`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are multiplied with `color`.
 ---@class PictureOptions
 ---@field from? number[]
@@ -266,11 +272,23 @@ function Picture:write(from, x, y, width, height) end
 ---@return boolean
 function Picture:is_lost() end
 
+---Reads a compiled pixel shader, a `.dxil` file. `lunette doc shader` writes the file that it includes, which says how to make one. Paths and the capability `fs.read` are as in `fs`. A shader is a program for the graphics card: one that never ends stops the screen of the whole PC for about two seconds.
+---@async
+---Needs the capability `gpu.shaders`.
+---@param path string
+---@return Shader?
+---@return Error? error
+function gpu.load_shader(path) end
+
+---Whether it has to be loaded again, as `Picture:is_lost`. What it should draw is left out until then.
+---@return boolean
+function Shader:is_lost() end
+
 ---Gives the width and the height of the canvas.
 ---@return number[]
 function Painter:size() end
 
----Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other.
+---Remembers the place, `alpha`, the clip and the shader, until `pop`. At most 64 in each other.
 function Painter:push() end
 
 ---Goes back to what the last `push` has remembered.
@@ -300,6 +318,11 @@ function Painter:alpha(alpha) end
 ---@param width number
 ---@param height number
 function Painter:clip(x, y, width, height) end
+
+---Everything after this gets its colors from the shader, until `pop` or the next `shader`. `values` are up to 16 numbers for it. Without a shader, everything has its own colors again.
+---@param shader? Shader
+---@param values? number[]
+function Painter:shader(shader, values) end
 
 ---Draws a rectangle, with round corners if there is a `radius`. With `line`, only its edge, that thick.
 ---@param x number
@@ -648,12 +671,13 @@ local Window = {}
 ---Closes it. Closing it again does nothing.
 function Window:close() end
 
----Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
+---Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. `padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
 ---@class WindowOptions
 ---@field title string
 ---@field width? number
 ---@field height? number
 ---@field resizable? boolean
+---@field padding? number
 ---@field on_close? function
 ---@field menus? MenuItem[]
 

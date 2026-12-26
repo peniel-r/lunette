@@ -1,6 +1,7 @@
 // What the GPU draws, read back from it. Nothing appears on the screen
 #include "gpu/draw.h"
 #include "gpu/gpu.h"
+#include "gpu/shader.h"
 #include "kernel/app.h"
 #include "test.h"
 
@@ -201,6 +202,36 @@ static void check_random(Gpu *gpu, Draw *draw) {
     check(ok, "20,000 random calls do no harm", g_reason);
 }
 
+static void check_shaders(Gpu *gpu, App *app) {
+    static const uint8_t SWAP[] = {
+#embed "shaders/swap.dxil"
+    };
+    static uint8_t file[sizeof(SWAP)];
+    Error          error  = {};
+    Shader        *shader = shader_create(gpu, app, SWAP, sizeof(SWAP), &error);
+    check(shader != nullptr, "a shader", error.message);
+    shader_release(shader);
+    int fine = 0;
+    srand(11);
+    for (int i = 0; i < 300; i++) {
+        memcpy(file, SWAP, sizeof(SWAP));
+        for (int j = rand() % 4; j >= 0; j--) {
+            file[(size_t)rand() % sizeof(file)] = (uint8_t)rand();
+        }
+        error  = (Error){};
+        shader = shader_create(gpu, app, file, sizeof(file), &error);
+        fine += shader != nullptr;
+        shader_release(shader);
+        if (shader == nullptr && error.code == nullptr) {
+            check(false, "a damaged shader has an error", "it has none");
+        }
+    }
+    char text[60];
+    snprintf(text, sizeof(text), "%d of 300 were taken", fine);
+    check(fine < 10, "damaged shaders do no harm", text);
+    puts(text);
+}
+
 int main(void) {
     static const Package PACKAGE = { .name = "test" };
     App                  app;
@@ -218,6 +249,7 @@ int main(void) {
         check_colors(gpu, draw);
         check_places(gpu, draw);
         check_random(gpu, draw);
+        check_shaders(gpu, &app);
     }
     draw_destroy(draw);
     gpu_destroy(gpu);

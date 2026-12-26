@@ -1,4 +1,5 @@
 #include "gpu/gpu.h"
+#include "gpu/shader.h"
 #include "kernel/app.h"
 #include "platform/sdl.h"
 
@@ -28,6 +29,28 @@ struct Picture {
     uint64_t        version;
 };
 
+// One for each format that a window has had
+typedef struct {
+    SDL_GPUTextureFormat     format;
+    SDL_GPUGraphicsPipeline *pipeline;
+} Pipeline;
+
+struct Shader {
+    Gpu           *gpu; // nullptr: lost
+    App           *app;
+    Shader        *next, *previous; // Of the same GPU
+    SDL_GPUShader *shader;
+    Pipeline       pipelines[FORMATS_MAX];
+    size_t         size; // That counts for the app
+    int            users;
+};
+
+// As in lunette.hlsli
+typedef struct {
+    float values[SHADER_VALUES_MAX];
+    float scale, unused[3];
+} ShaderValues;
+
 // What picture_write has given out since the last frame
 typedef struct {
     Picture *to;
@@ -43,20 +66,18 @@ typedef struct {
 } Room;
 
 struct Gpu {
-    SDL_GPUDevice  *device;
-    SDL_GPUShader  *vertex_shader, *pixel_shader;
-    SDL_GPUSampler *smooth, *sharp;
-    SDL_GPUTexture *white; // The picture of shapes, one pixel
-    bool            has_video, is_white;
-    struct {
-        SDL_GPUTextureFormat     format;
-        SDL_GPUGraphicsPipeline *pipeline;
-    } pipelines[FORMATS_MAX];
+    SDL_GPUDevice         *device;
+    SDL_GPUShader         *vertex_shader, *pixel_shader;
+    SDL_GPUSampler        *smooth, *sharp;
+    SDL_GPUTexture        *white; // The picture of shapes, one pixel
+    bool                   has_video, is_white;
+    Pipeline               pipelines[FORMATS_MAX];
     SDL_GPUBuffer         *vertices, *indices;
     SDL_GPUTransferBuffer *transfer;
     uint32_t               vertices_size, indices_size, transfer_size;
     Glyphs                *glyphs;
     Picture               *pictures;
+    Shader                *shaders;
     Room                   room;
 };
 
@@ -70,7 +91,7 @@ struct GpuWindow {
 // ---- The device
 
 static SDL_GPUShader *create_shader(SDL_GPUDevice *device, SDL_GPUShaderStage stage, const uint8_t *code, size_t size,
-                                    const char *entry) {
+                                    const char *entry, uint32_t uniforms) {
     bool is_vertex = stage == SDL_GPU_SHADERSTAGE_VERTEX;
     return SDL_CreateGPUShader(device, &(SDL_GPUShaderCreateInfo){ .code                = code,
                                                                    .code_size           = size,
@@ -78,7 +99,7 @@ static SDL_GPUShader *create_shader(SDL_GPUDevice *device, SDL_GPUShaderStage st
                                                                    .format              = SDL_GPU_SHADERFORMAT_DXIL,
                                                                    .stage               = stage,
                                                                    .num_samplers        = is_vertex ? 0 : 1,
-                                                                   .num_uniform_buffers = is_vertex ? 1 : 0 });
+                                                                   .num_uniform_buffers = uniforms });
 }
 
 static SDL_GPUTexture *create_texture(Gpu *gpu, SDL_GPUTextureUsageFlags usage, SDL_GPUTextureFormat format,
@@ -110,9 +131,9 @@ static bool set_up(Gpu *gpu) {
         return false;
     }
     gpu->vertex_shader =
-        create_shader(gpu->device, SDL_GPU_SHADERSTAGE_VERTEX, VERTEX_SHADER, sizeof(VERTEX_SHADER), "vertex_main");
+        create_shader(gpu->device, SDL_GPU_SHADERSTAGE_VERTEX, VERTEX_SHADER, sizeof(VERTEX_SHADER), "vertex_main", 1);
     gpu->pixel_shader =
-        create_shader(gpu->device, SDL_GPU_SHADERSTAGE_FRAGMENT, PIXEL_SHADER, sizeof(PIXEL_SHADER), "pixel_main");
+        create_shader(gpu->device, SDL_GPU_SHADERSTAGE_FRAGMENT, PIXEL_SHADER, sizeof(PIXEL_SHADER), "pixel_main", 0);
     gpu->smooth = create_sampler(gpu, SDL_GPU_FILTER_LINEAR);
     gpu->sharp  = create_sampler(gpu, SDL_GPU_FILTER_NEAREST);
     gpu->glyphs = glyphs_create(gpu);
@@ -307,34 +328,8 @@ uint8_t *picture_write(Picture *picture, uint32_t x, uint32_t y, uint32_t width,
     return memory;
 }
 
-void gpu_destroy(Gpu *gpu) {
-    if (gpu == nullptr) {
-        return;
-    }
-    glyphs_destroy(gpu->glyphs);
-    if (gpu->device != nullptr) {
-        SDL_WaitForGPUIdle(gpu->device);
-        lose_pictures(gpu);
-        for (int i = 0; i < FORMATS_MAX; i++) {
-            SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[i].pipeline);
-        }
-        SDL_ReleaseGPUBuffer(gpu->device, gpu->vertices);
-        SDL_ReleaseGPUBuffer(gpu->device, gpu->indices);
-        SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
-        SDL_ReleaseGPUTexture(gpu->device, gpu->white);
-        SDL_ReleaseGPUSampler(gpu->device, gpu->smooth);
-        SDL_ReleaseGPUSampler(gpu->device, gpu->sharp);
-        SDL_ReleaseGPUShader(gpu->device, gpu->vertex_shader);
-        SDL_ReleaseGPUShader(gpu->device, gpu->pixel_shader);
-        SDL_DestroyGPUDevice(gpu->device);
-    }
-    if (gpu->has_video) {
-        sdl_stop(SDL_INIT_VIDEO);
-    }
-    free(gpu);
-}
-
-static SDL_GPUGraphicsPipeline *create_pipeline(const Gpu *gpu, SDL_GPUTextureFormat format) {
+static SDL_GPUGraphicsPipeline *create_pipeline(const Gpu *gpu, SDL_GPUShader *pixel_shader,
+                                                SDL_GPUTextureFormat format) {
     static const SDL_GPUVertexAttribute ATTRIBUTES[] = {
         { 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, position) },
         { 1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, place) },
@@ -356,7 +351,7 @@ static SDL_GPUGraphicsPipeline *create_pipeline(const Gpu *gpu, SDL_GPUTextureFo
     return SDL_CreateGPUGraphicsPipeline(
         gpu->device, &(SDL_GPUGraphicsPipelineCreateInfo){
                          .vertex_shader      = gpu->vertex_shader,
-                         .fragment_shader    = gpu->pixel_shader,
+                         .fragment_shader    = pixel_shader,
                          .vertex_input_state = { .vertex_buffer_descriptions =
                                                      &(SDL_GPUVertexBufferDescription){ .pitch = sizeof(Vertex) },
                                                  .num_vertex_buffers    = 1,
@@ -368,17 +363,111 @@ static SDL_GPUGraphicsPipeline *create_pipeline(const Gpu *gpu, SDL_GPUTextureFo
 }
 
 // Windows on other monitors may have another format
-static SDL_GPUGraphicsPipeline *pipeline_for(Gpu *gpu, SDL_GPUTextureFormat format) {
+static SDL_GPUGraphicsPipeline *pipeline_for(const Gpu *gpu, SDL_GPUShader *pixel_shader,
+                                             Pipeline pipelines[static FORMATS_MAX], SDL_GPUTextureFormat format) {
     for (int i = 0; i < FORMATS_MAX; i++) {
-        if (gpu->pipelines[i].pipeline == nullptr) {
-            gpu->pipelines[i].format   = format;
-            gpu->pipelines[i].pipeline = create_pipeline(gpu, format);
+        if (pipelines[i].pipeline == nullptr) {
+            pipelines[i] = (Pipeline){ format, create_pipeline(gpu, pixel_shader, format) };
         }
-        if (gpu->pipelines[i].format == format) {
-            return gpu->pipelines[i].pipeline;
+        if (pipelines[i].format == format) {
+            return pipelines[i].pipeline;
         }
     }
     return nullptr;
+}
+
+static void release_pipelines(const Gpu *gpu, const Pipeline pipelines[static FORMATS_MAX]) {
+    for (int i = 0; i < FORMATS_MAX; i++) {
+        SDL_ReleaseGPUGraphicsPipeline(gpu->device, pipelines[i].pipeline);
+    }
+}
+
+// ---- Shaders of apps
+
+static void take_from_gpu(Shader *shader) {
+    Gpu *gpu                                                                 = shader->gpu;
+    *(shader->previous != nullptr ? &shader->previous->next : &gpu->shaders) = shader->next;
+    if (shader->next != nullptr) {
+        shader->next->previous = shader->previous;
+    }
+    release_pipelines(gpu, shader->pipelines);
+    SDL_ReleaseGPUShader(gpu->device, shader->shader);
+    shader->shader = nullptr;
+    shader->gpu    = nullptr;
+}
+
+Shader *shader_create(Gpu *gpu, App *app, const void *file, size_t size, Error *error) {
+    if (!shader_check(file, size, error)) {
+        return nullptr;
+    }
+    Shader *shader = app_allocate(app, sizeof(*shader));
+    if (shader == nullptr || !app_count(app, size)) {
+        app_free(app, shader, sizeof(*shader));
+        error_set(error, "no_memory", "load a shader", "no memory");
+        return nullptr;
+    }
+    *shader = (Shader){ .gpu = gpu, .app = app, .size = size, .users = 1, .next = gpu->shaders };
+    if (gpu->shaders != nullptr) {
+        gpu->shaders->previous = shader;
+    }
+    gpu->shaders   = shader;
+    shader->shader = create_shader(gpu->device, SDL_GPU_SHADERSTAGE_FRAGMENT, file, size, "main", 1);
+    // Direct3D looks at it only now. Nearly all windows have this format, so the first frame does not wait for it
+    if (shader->shader == nullptr ||
+        pipeline_for(gpu, shader->shader, shader->pipelines, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM) == nullptr) {
+        error_set(error, "invalid", "load a shader", "Direct3D does not take it: %s", SDL_GetError());
+        shader_release(shader);
+        return nullptr;
+    }
+    return shader;
+}
+
+Shader *shader_hold(Shader *shader) {
+    shader->users++;
+    return shader;
+}
+
+void shader_release(Shader *shader) {
+    if (shader == nullptr || --shader->users > 0) {
+        return;
+    }
+    if (shader->gpu != nullptr) {
+        take_from_gpu(shader);
+    }
+    app_uncount(shader->app, shader->size);
+    app_free(shader->app, shader, sizeof(*shader));
+}
+
+bool shader_is_lost(const Shader *shader) {
+    return shader->gpu == nullptr;
+}
+
+void gpu_destroy(Gpu *gpu) {
+    if (gpu == nullptr) {
+        return;
+    }
+    glyphs_destroy(gpu->glyphs);
+    if (gpu->device != nullptr) {
+        SDL_WaitForGPUIdle(gpu->device);
+        lose_pictures(gpu);
+        while (gpu->shaders != nullptr) {
+            take_from_gpu(gpu->shaders);
+        }
+        release_pipelines(gpu, gpu->pipelines);
+        SDL_ReleaseGPUBuffer(gpu->device, gpu->vertices);
+        SDL_ReleaseGPUBuffer(gpu->device, gpu->indices);
+        SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
+        SDL_ReleaseGPUTexture(gpu->device, gpu->white);
+        SDL_ReleaseGPUSampler(gpu->device, gpu->smooth);
+        SDL_ReleaseGPUSampler(gpu->device, gpu->sharp);
+        SDL_ReleaseGPUShader(gpu->device, gpu->vertex_shader);
+        SDL_ReleaseGPUShader(gpu->device, gpu->pixel_shader);
+        SDL_DestroyGPUDevice(gpu->device);
+    }
+    if (gpu->has_video) {
+        sdl_stop(SDL_INIT_VIDEO);
+    }
+    free(gpu);
 }
 
 // ---- One frame
@@ -446,18 +535,50 @@ static SDL_GPURenderPass *begin_pass(SDL_GPUCommandBuffer *commands, SDL_GPUText
                                   1, nullptr);
 }
 
-static void draw_batches(const Gpu *gpu, SDL_GPURenderPass *pass, const Frame *frame, uint32_t width, uint32_t height) {
+typedef struct {
+    SDL_GPUCommandBuffer *commands;
+    SDL_GPURenderPass    *pass;
+    SDL_GPUTextureFormat  format;
+    uint32_t              width, height;
+} Target;
+
+// False if what it draws has to be left out. `look` 0: without a shader of the app
+static bool set_look(Gpu *gpu, const Target *target, const Frame *frame, uint32_t look) {
+    Shader                  *shader   = look > 0 ? frame->looks[look - 1].shader : nullptr;
+    SDL_GPUGraphicsPipeline *pipeline = nullptr;
+    if (shader == nullptr) {
+        pipeline = pipeline_for(gpu, gpu->pixel_shader, gpu->pipelines, target->format);
+    } else if (shader->gpu == gpu) {
+        ShaderValues values = { .scale = frame->scale };
+        memcpy(values.values, frame->looks[look - 1].values, sizeof(values.values));
+        SDL_PushGPUFragmentUniformData(target->commands, 0, &values, sizeof(values));
+        pipeline = pipeline_for(gpu, shader->shader, shader->pipelines, target->format);
+    }
+    if (pipeline != nullptr) {
+        SDL_BindGPUGraphicsPipeline(target->pass, pipeline);
+    }
+    return pipeline != nullptr;
+}
+
+static void draw_batches(Gpu *gpu, const Target *target, const Frame *frame) {
+    SDL_GPURenderPass *pass = target->pass;
+    uint32_t           look = 0;
+    bool               ok   = set_look(gpu, target, frame, look);
     SDL_BindGPUVertexBuffers(pass, 0, &(SDL_GPUBufferBinding){ .buffer = gpu->vertices }, 1);
     SDL_BindGPUIndexBuffer(pass, &(SDL_GPUBufferBinding){ .buffer = gpu->indices }, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     for (size_t i = 0; i < frame->batch_count; i++) {
         const Batch *batch = &frame->batches[i];
-        SDL_Rect     clip  = { batch->clip.left, batch->clip.top, SDL_min(batch->clip.right, (int)width),
-                               SDL_min(batch->clip.bottom, (int)height) };
+        SDL_Rect     clip  = { batch->clip.left, batch->clip.top, SDL_min(batch->clip.right, (int)target->width),
+                               SDL_min(batch->clip.bottom, (int)target->height) };
         clip.w -= clip.x;
         clip.h -= clip.y;
         const Picture *picture = batch->picture;
         bool           is_lost = picture != nullptr && picture->gpu != gpu;
-        if (clip.w > 0 && clip.h > 0 && !is_lost) { // The window can be smaller by now
+        if (batch->look != look) {
+            look = batch->look;
+            ok   = set_look(gpu, target, frame, look);
+        }
+        if (clip.w > 0 && clip.h > 0 && !is_lost && ok) { // The window can be smaller by now
             SDL_BindGPUFragmentSamplers(
                 pass, 0,
                 &(SDL_GPUTextureSamplerBinding){ picture != nullptr ? picture->texture : gpu->white,
@@ -471,8 +592,8 @@ static void draw_batches(const Gpu *gpu, SDL_GPURenderPass *pass, const Frame *f
 
 static bool draw_frame_to(Gpu *gpu, SDL_GPUCommandBuffer *commands, const Frame *frame, SDL_GPUTexture *target,
                           SDL_GPUTextureFormat format, uint32_t width, uint32_t height) {
-    SDL_GPUGraphicsPipeline *pipeline = pipeline_for(gpu, format);
-    if (pipeline == nullptr || (frame->batch_count > 0 && !upload_frame(gpu, commands, frame))) {
+    if (pipeline_for(gpu, gpu->pixel_shader, gpu->pipelines, format) == nullptr ||
+        (frame->batch_count > 0 && !upload_frame(gpu, commands, frame))) {
         return false;
     }
     send_writes(gpu, commands);
@@ -487,8 +608,7 @@ static bool draw_frame_to(Gpu *gpu, SDL_GPUCommandBuffer *commands, const Frame 
         return false;
     }
     if (frame->batch_count > 0) {
-        SDL_BindGPUGraphicsPipeline(pass, pipeline);
-        draw_batches(gpu, pass, frame, width, height);
+        draw_batches(gpu, &(Target){ commands, pass, format, width, height }, frame);
     }
     SDL_EndGPURenderPass(pass);
     return true;

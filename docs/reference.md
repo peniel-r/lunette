@@ -164,13 +164,21 @@ Copies pixels from a buffer of `u8` into the picture or a part of it, from the t
 
 Whether it has to be loaded again, because Windows has started the graphics card again, for example after an update of the driver. Until then, nothing is drawn for it.
 
+### `gpu.load_shader(path: string)` → `Shader`, or `nil` and an error
+
+Reads a compiled pixel shader, a `.dxil` file. `lunette doc shader` writes the file that it includes, which says how to make one. Paths and the capability `fs.read` are as in `fs`. A shader is a program for the graphics card: one that never ends stops the screen of the whole PC for about two seconds. Waits. Needs `gpu.shaders`.
+
+### `Shader:is_lost()` → `boolean`
+
+Whether it has to be loaded again, as `Picture:is_lost`. What it should draw is left out until then.
+
 ### `Painter:size()` → `number[]`
 
 Gives the width and the height of the canvas.
 
 ### `Painter:push()`
 
-Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other.
+Remembers the place, `alpha`, the clip and the shader, until `pop`. At most 64 in each other.
 
 ### `Painter:pop()`
 
@@ -195,6 +203,10 @@ How much of everything after this is seen, from 0 to 1. Multiplies the one that 
 ### `Painter:clip(x: number, y: number, width: number, height: number)`
 
 Nothing after this is drawn outside of the rectangle, until `pop`. It cannot be rotated.
+
+### `Painter:shader(shader?: Shader, values?: number[])`
+
+Everything after this gets its colors from the shader, until `pop` or the next `shader`. `values` are up to 16 numbers for it. Without a shader, everything has its own colors again.
 
 ### `Painter:rect(x: number, y: number, width: number, height: number, color: string, radius?: number, line?: number)`
 
@@ -659,12 +671,13 @@ Lets the user choose a folder. Waits.
 
 ### WindowOptions
 
-Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
+Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. `padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
 
 - `title: string`
 - `width?: number`
 - `height?: number`
 - `resizable?: boolean`
+- `padding?: number`
 - `on_close?: function`
 - `menus?: MenuItem[]`
 

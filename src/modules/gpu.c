@@ -256,17 +256,21 @@ static void clean_picture(Job *base) {
     driver_release(job->driver);
 }
 
+// nullptr with an error of the call. Starts it if this app has not used it yet
+static Gpu *gpu_of(Call *call) {
+    Ui *ui  = ui_of(call->app);
+    ui->gpu = ui->gpu != nullptr ? ui->gpu : gpu_create(&call->error);
+    return ui->gpu;
+}
+
 // Empty if `pixels` has none
 static CallStatus return_picture(Call *call, uint32_t width, uint32_t height, bool is_smooth, const Pixels *pixels) {
-    Ui *ui = ui_of(call->app);
-    if (ui->gpu == nullptr) {
-        ui->gpu = gpu_create(&call->error);
-    }
-    if (ui->gpu == nullptr) {
+    Gpu *gpu = gpu_of(call);
+    if (gpu == nullptr) {
         return CALL_FAILED;
     }
     size_t   pitch, row = (size_t)width * 4;
-    Picture *picture = picture_create(ui->gpu, call->app, width, height, is_smooth);
+    Picture *picture = picture_create(gpu, call->app, width, height, is_smooth);
     uint8_t *to      = picture != nullptr ? picture_write(picture, 0, 0, width, height, &pitch) : nullptr;
     if (to == nullptr) {
         picture_release(picture);
@@ -398,6 +402,66 @@ static CallStatus painter_picture(Call *call) {
                 reason);
 }
 
+// ---- Shaders
+
+static void drop_shader(void *shader) {
+    shader_release(shader); // A frame that uses it has it still
+}
+
+static const ObjectType SHADER = { .name = "Shader", .destroy = drop_shader };
+
+typedef struct {
+    FsJob   file;
+    Driver *driver;
+} ShaderJob;
+
+static void shader_work(Job *base) {
+    ShaderJob *job = (ShaderJob *)base;
+    if (fs_job_read(&job->file, SHADER_SIZE_MAX) && shader_check(base->block, job->file.length, &base->error)) {
+        job->driver = driver_open();
+    }
+}
+
+static void clean_shader(Job *base) {
+    driver_release(((ShaderJob *)base)->driver);
+}
+
+static CallStatus finish_shader(Job *base, Call *call) {
+    Gpu    *gpu    = gpu_of(call);
+    Shader *shader = gpu != nullptr
+                         ? shader_create(gpu, call->app, base->block, ((ShaderJob *)base)->file.length, &call->error)
+                         : nullptr;
+    return shader != nullptr ? call_return_object(call, &SHADER, shader) : CALL_FAILED;
+}
+
+static CallStatus gpu_load_shader(Call *call) {
+    ShaderJob *job = fs_job_create(call, sizeof(*job), call->arguments[0].text, shader_work);
+    if (job != nullptr) {
+        job->file.job.finish = finish_shader;
+        job->file.job.clean  = clean_shader;
+    }
+    return job_start(call, job != nullptr ? &job->file.job : nullptr);
+}
+
+static CallStatus shader_lost(Call *call) {
+    call->result = value_boolean(shader_is_lost(call->arguments[0].object));
+    return CALL_OK;
+}
+
+static CallStatus painter_shader(Call *call) {
+    const Value *shader = &call->arguments[1], *list = &call->arguments[2];
+    size_t       count                         = list->kind == VALUE_LIST ? list->list.count : 0;
+    double       values[SHADER_VALUES_MAX + 1] = {}; // One more, so that draw_shader sees that there are too many
+    const char  *reason                        = nullptr;
+    count                                      = count > SHADER_VALUES_MAX ? SHADER_VALUES_MAX + 1 : count;
+    for (size_t i = 0; i < count; i++) {
+        values[i] = list->list.items[i].number;
+    }
+    return done(
+        call, draw_shader(self(call), shader->kind == VALUE_OBJECT ? shader->object : nullptr, values, count, &reason),
+        reason);
+}
+
 static const RecordType RECORDS[] = {
     { "PictureOptions", "from?: number[], color?: string",
       "`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are "
@@ -422,9 +486,16 @@ static const Function FUNCTIONS[] = {
     { "Picture:is_lost", picture_lost, "", "boolean", nullptr,
       "Whether it has to be loaded again, because Windows has started the graphics card again, for example after an "
       "update of the driver. Until then, nothing is drawn for it." },
+    { "load_shader", gpu_load_shader, "path: string", "later Shader | error", "gpu.shaders",
+      "Reads a compiled pixel shader, a `.dxil` file. `lunette doc shader` writes the file that it includes, which "
+      "says "
+      "how to make one. Paths and the capability `fs.read` are as in `fs`. A shader is a program for the graphics "
+      "card: one that never ends stops the screen of the whole PC for about two seconds." },
+    { "Shader:is_lost", shader_lost, "", "boolean", nullptr,
+      "Whether it has to be loaded again, as `Picture:is_lost`. What it should draw is left out until then." },
     { "Painter:size", painter_size, "", "number[]", nullptr, "Gives the width and the height of the canvas." },
     { "Painter:push", painter_push, "", "", nullptr,
-      "Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other." },
+      "Remembers the place, `alpha`, the clip and the shader, until `pop`. At most 64 in each other." },
     { "Painter:pop", painter_pop, "", "", nullptr, "Goes back to what the last `push` has remembered." },
     { "Painter:move", painter_move, "x: number, y: number", "", nullptr, "Everything after this is drawn there." },
     { "Painter:rotate", painter_rotate, "degrees: number", "", nullptr,
@@ -435,6 +506,9 @@ static const Function FUNCTIONS[] = {
       "How much of everything after this is seen, from 0 to 1. Multiplies the one that there is." },
     { "Painter:clip", painter_clip, "x: number, y: number, width: number, height: number", "", nullptr,
       "Nothing after this is drawn outside of the rectangle, until `pop`. It cannot be rotated." },
+    { "Painter:shader", painter_shader, "shader?: Shader, values?: number[]", "", nullptr,
+      "Everything after this gets its colors from the shader, until `pop` or the next `shader`. `values` are up to 16 "
+      "numbers for it. Without a shader, everything has its own colors again." },
     { "Painter:rect", painter_rect,
       "x: number, y: number, width: number, height: number, color: string, radius?: number, line?: number", "", nullptr,
       "Draws a rectangle, with round corners if there is a `radius`. With `line`, only its edge, that thick." },
@@ -458,7 +532,7 @@ const Module GPU_MODULE = {
     .help = "Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of "
             "1/96 inch, "
             "colors like `\"#1e90ff\"`, or `\"#1e90ff80\"` to let half through.",
-    .types          = (const ObjectType *const[]){ &PAINTER_TYPE, &PICTURE, nullptr },
+    .types          = (const ObjectType *const[]){ &PAINTER_TYPE, &PICTURE, &SHADER, nullptr },
     .uses           = (const ObjectType *const[]){ &BUFFER_TYPE, nullptr },
     .records        = RECORDS,
     .functions      = FUNCTIONS,
