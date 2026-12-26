@@ -1,6 +1,7 @@
 #include "kernel/event.h"
 #include "kernel/module.h"
 
+#include <assert.h>
 #include <stdlib.h>
 
 typedef struct CallbackSlot {
@@ -71,45 +72,74 @@ Callback events_forget(Events *events) {
     return callback;
 }
 
-void event_post(App *app, Callback callback, const Value *argument) {
-    if (callback == 0) {
+static void end_call(const EventCall *call, bool ok) {
+    if (call->ended != nullptr) {
+        call->ended(call->user, ok);
+    }
+}
+
+void event_call(App *app, const EventCall *call) {
+    assert(call->count >= 0 && call->count <= EVENT_ARGUMENTS_MAX);
+    size_t size = sizeof(Event) + ((size_t)call->count * sizeof(Value));
+    for (int i = 0; i < call->count; i++) {
+        size += call->arguments[i].kind == VALUE_TEXT ? call->arguments[i].text.length : 0;
+    }
+    char *block = call->callback != 0 ? malloc(size) : nullptr;
+    if (block == nullptr) {
+        end_call(call, false); // Without memory the script does not hear of it, as with a click that a busy one misses
         return;
     }
-    size_t length = argument->kind == VALUE_TEXT ? argument->text.length : 0;
-    char  *block  = malloc(sizeof(Event) + sizeof(Value) + length);
-    if (block == nullptr) {
-        return; // Then the script does not hear of it, as with a click that a busy program misses
+    Event *event = (Event *)block;
+    Value *copy  = (Value *)(block + sizeof(Event));
+    char  *text  = (char *)(copy + call->count);
+    *event       = (Event){ .call = *call };
+    for (int i = 0; i < call->count; i++) {
+        copy[i] = call->arguments[i];
+        if (copy[i].kind == VALUE_TEXT && copy[i].text.length > 0) {
+            memcpy(text, copy[i].text.data, copy[i].text.length);
+            copy[i].text.data = text;
+            text += copy[i].text.length;
+        }
     }
-    Event *event     = (Event *)block;
-    *event           = (Event){ .callback = callback, .argument = (Value *)(block + sizeof(Event)) };
-    *event->argument = *argument;
-    if (length > 0) {
-        char *text = block + sizeof(Event) + sizeof(Value);
-        memcpy(text, argument->text.data, length);
-        event->argument->text.data = text;
-    }
+    event->call.arguments                                                         = copy;
     *(app->events.last != nullptr ? &app->events.last->next : &app->events.first) = event;
     app->events.last                                                              = event;
     loop_interrupt(app->loop);
 }
 
-Event *events_next(Events *events) {
-    for (Event *event; (event = events->first) != nullptr;) {
+void event_post(App *app, Callback callback, const Value *argument) {
+    event_call(app, &(EventCall){ .callback = callback, .arguments = argument, .count = 1 });
+}
+
+static Event *take(Events *events) {
+    Event *event = events->first;
+    if (event != nullptr) {
         events->first = event->next;
         events->last  = events->first != nullptr ? events->last : nullptr;
-        if (events->slots[event->callback - 1].is_used) {
+    }
+    return event;
+}
+
+Event *events_next(Events *events) {
+    for (Event *event; (event = take(events)) != nullptr;) {
+        if (events->slots[event->call.callback - 1].is_used) {
             return event;
         }
+        end_call(&event->call, false);
         free(event);
     }
     return nullptr;
 }
 
-void events_destroy(Events *events) {
-    for (Event *event; (event = events->first) != nullptr;) {
-        events->first = event->next;
+void events_clear(Events *events) {
+    for (Event *event; (event = take(events)) != nullptr;) {
+        end_call(&event->call, false);
         free(event);
     }
+}
+
+void events_destroy(Events *events) {
+    events_clear(events);
     free(events->slots);
     *events = (Events){};
 }

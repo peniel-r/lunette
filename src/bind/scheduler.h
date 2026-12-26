@@ -34,6 +34,8 @@ void scheduler_close(Scheduler *scheduler);
 // The function on the stack of host_state, with this many arguments above it, becomes a task. It runs in the next turn.
 // nullptr if there is no memory for it. The task is valid until it has ended
 [[nodiscard]] Task *scheduler_start(Scheduler *scheduler, int arguments);
+// Called once, when the task has ended
+void scheduler_on_end(Task *task, void (*ended)(void *user, bool ok), void *user);
 // Runs every task that can go on once. With `wait`, waits until there is one, or an event. False when no task and no
 // window is left
 bool scheduler_turn(Scheduler *scheduler, bool wait);

@@ -110,6 +110,15 @@ static bool is_name(Text text) {
     return ok;
 }
 
+static const ObjectType *find_object_type(const ObjectType *const *types, Text name) {
+    for (; types != nullptr && *types != nullptr; types++) {
+        if (text_equals(name, (*types)->name)) {
+            return *types;
+        }
+    }
+    return nullptr;
+}
+
 static bool find_plain_type(const Module *module, Text name, Records *records, Parameter *parameter) {
     for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++) {
         if (text_equals(name, KINDS[i].name)) {
@@ -117,12 +126,11 @@ static bool find_plain_type(const Module *module, Text name, Records *records, P
             return true;
         }
     }
-    for (const ObjectType *const *type = module->types; type != nullptr && *type != nullptr; type++) {
-        if (text_equals(name, (*type)->name)) {
-            parameter->kind = VALUE_OBJECT;
-            parameter->type = *type;
-            return true;
-        }
+    const ObjectType *own = find_object_type(module->types, name);
+    parameter->type       = own != nullptr ? own : find_object_type(module->uses, name);
+    if (parameter->type != nullptr) {
+        parameter->kind = VALUE_OBJECT;
+        return true;
     }
     for (const RecordType *type = module->records; type != nullptr && type->name != nullptr; type++) {
         Error ignored;
@@ -238,7 +246,8 @@ bool signature_parse(const Module *module, const Function *function, Records *re
         signature->is_method          = true;
         signature->count              = 1;
         signature->parameters[0].name = text_of("self");
-        ok                            = find_type(module, type, records, &signature->parameters[0]) &&
+        ok                            = find_object_type(module->types, type) != nullptr &&
+                                        find_type(module, type, records, &signature->parameters[0]) &&
                                         signature->parameters[0].kind == VALUE_OBJECT;
     }
     signature->name = name;

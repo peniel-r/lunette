@@ -151,13 +151,15 @@ static CallStatus do_nothing(Call *) {
 
 static void check_descriptions(void) {
     static const ObjectType *const TYPES[]    = { &NUMBER, nullptr };
+    static const ObjectType        OTHER      = { .name = "Used" };
+    static const ObjectType *const USES[]     = { &OTHER, nullptr };
     static const RecordType        RECORDS[]  = { { "Item", "name: string, inside?: Item[]", "." },
                                                   { "Bad", "name: text", "." },
                                                   { "Empty", "", "." },
                                                   { "End", "name: string,", "." },
                                                   { "Late", "run: function", "." },
                                                   {} };
-    static const Module            MODULE     = { .name = "test", .types = TYPES, .records = RECORDS };
+    static const Module            MODULE     = { .name = "test", .types = TYPES, .uses = USES, .records = RECORDS };
     static const char *const       RIGHT[][3] = {
         { "f", "", "" },
         { "f", "a: string", "string" },
@@ -167,6 +169,7 @@ static void check_descriptions(void) {
         { "f", "", " later  Number? | error" },
         { "f", "a: string[], b?: Item[]", "integer{}? | error" },
         { "f", "a: Item, b: Number[]", "Item" },
+        { "f", "a: Used[]", "Used" },
         { "f", "a: string[][], b?: function, c?: Late", "integer[][]" },
     };
     static const char *const WRONG[][3] = {
@@ -174,6 +177,7 @@ static void check_descriptions(void) {
         { "1f", "", "" },
         { "f g", "", "" },
         { "Other:f", "", "" },
+        { "Used:f", "", "" }, // Its own module has the methods
         { "string:f", "", "" },
         { "Number:", "", "" },
         { ":f", "", "" },

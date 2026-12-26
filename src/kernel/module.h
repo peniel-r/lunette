@@ -10,7 +10,7 @@
 constexpr int PARAMETERS_MAX = 8;
 
 typedef enum {
-    VALUE_NONE, // Also for an argument that was left out
+    VALUE_NONE, // Also for an argument that was left out, and then the rest is zero
     VALUE_BOOLEAN,
     VALUE_INTEGER,
     VALUE_NUMBER,
@@ -112,6 +112,7 @@ typedef struct {
 typedef struct Module {
     const char              *name, *help;
     const ObjectType *const *types;   // Ends with nullptr
+    const ObjectType *const *uses;    // As well: types of other modules that the descriptions name
     const RecordType        *records; // Ends with one without a name
     const Scope             *scopes;  // As well
     const Function          *functions;

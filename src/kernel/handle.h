@@ -10,7 +10,7 @@ typedef struct {
     uint32_t index, generation; // Generation 0 is never valid
 } Handle;
 
-typedef struct {
+typedef struct ObjectType {
     const char *name;              // As Lua sees it, such as "Buffer"
     void (*destroy)(void *object); // nullptr: Lua owns the object, so it is not in this table
     void (*drop)(void *object);    // When no script can reach it any more, such as a window. nullptr: destroy

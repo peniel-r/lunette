@@ -14,7 +14,8 @@ bool app_open(App *app, const Package *package) {
 }
 
 void app_close(App *app) {
-    loop_destroy(app->loop); // First: other threads may still use the objects
+    events_clear(&app->events); // Their ends may need the objects
+    loop_destroy(app->loop);    // First: other threads may still use the objects
     app->loop = nullptr;
     handles_close_all(&app->handles);
     for (int i = 0; i < STATES_MAX && app->states[i].type != nullptr; i++) {

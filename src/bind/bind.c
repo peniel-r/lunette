@@ -351,7 +351,7 @@ static bool read_value(lua_State *L, int index, Scheduler *scheduler, const Para
                        Value *value, const Place *place) {
     int type = lua_type(L, index), ok = 0;
     if (type == LUA_TNIL || type == LUA_TNONE) {
-        value->kind = VALUE_NONE;
+        *value = (Value){}; // Then a callback that was left out is none
         return parameter->optional;
     }
     value->kind = parameter->kind;
@@ -694,14 +694,16 @@ bool bind_modules(Scheduler *scheduler, const Module *const *modules, size_t cou
 
 // ---- Events
 
-// Leaves the function and its argument on the stack, for scheduler_start
+// Leaves the function and its arguments on the stack, for scheduler_start
 static int push_event(lua_State *L) {
-    const Event *event    = lua_touserdata(L, 1);
-    Parameter    declared = { .kind = event->argument->kind };
+    const EventCall *call = lua_touserdata(L, 1);
     lua_rawgetp(L, LUA_REGISTRYINDEX, CALLBACKS);
-    lua_rawgeti(L, -1, event->callback);
-    push_value(L, &declared, event->argument);
-    return 2;
+    lua_rawgeti(L, -1, call->callback);
+    for (int i = 0; i < call->count; i++) {
+        Parameter declared = { .kind = call->arguments[i].kind, .type = call->type };
+        push_value(L, &declared, &call->arguments[i]);
+    }
+    return call->count + 1;
 }
 
 // The keys exist, so this needs no memory
@@ -720,10 +722,19 @@ void bind_start_events(Scheduler *scheduler) {
     Events    *events                = &scheduler->app->events;
     scheduler->has_stopped_collector = false; // The host has started it again if a call raised
     for (Event *event; (event = events_next(events)) != nullptr;) {
+        EventCall *call = &event->call;
         lua_pushcfunction(L, push_event);
-        lua_pushlightuserdata(L, event);
-        if (host_call(L, "handling an event", 1, 2) != HOST_OK || scheduler_start(scheduler, 1) == nullptr) {
+        lua_pushlightuserdata(L, call);
+        Task *task = host_call(L, "handling an event", 1, call->count + 1) == HOST_OK
+                         ? scheduler_start(scheduler, call->count)
+                         : nullptr;
+        if (task != nullptr) {
+            scheduler_on_end(task, call->ended, call->user);
+        } else {
             scheduler_report(scheduler);
+            if (call->ended != nullptr) {
+                call->ended(call->user, false);
+            }
         }
         free(event);
     }

@@ -25,7 +25,9 @@ struct Task {
     TaskList   *list; // That it is in
     Task       *previous, *next;
     uint64_t    turn, wait;
-    char        what[96];
+    void (*ended)(void *user, bool ok); // nullptr: nobody wants to know
+    void *user;
+    char  what[96];
 };
 
 static const ObjectType TASK = { .name = "Task" };
@@ -78,9 +80,14 @@ static void end_task(Scheduler *scheduler, Task *task, TaskState state) {
     while (task->waiters.first != nullptr) {
         make_ready(scheduler, task->waiters.first);
     }
-    lua_State *L = host_state(scheduler->host);
+    void (*ended)(void *user, bool ok) = task->ended;
+    void      *user                    = task->user;
+    lua_State *L                       = host_state(scheduler->host);
     lua_pushnil(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, task); // The key exists, so this needs no memory
+    if (ended != nullptr) {
+        ended(user, state == TASK_DONE);
+    }
 }
 
 void scheduler_report(Scheduler *scheduler) {
@@ -340,6 +347,11 @@ Task *scheduler_start(Scheduler *scheduler, int arguments) {
     lua_pushlightuserdata(L, scheduler);
     lua_insert(L, -(arguments + 2));
     return host_call(L, "starting a task", arguments + 2, 0) == HOST_OK ? scheduler->ready.last : nullptr;
+}
+
+void scheduler_on_end(Task *task, void (*ended)(void *user, bool ok), void *user) {
+    task->ended = ended;
+    task->user  = user;
 }
 
 bool scheduler_turn(Scheduler *scheduler, bool wait) {
