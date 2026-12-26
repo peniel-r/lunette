@@ -34,6 +34,9 @@ const lunette_sources: []const []const u8 = &.{
     "src/bind/json.c",
     "src/bind/require.c",
     "src/bind/scheduler.c",
+    "src/gpu/draw.c",
+    "src/gpu/gpu.c",
+    "src/gpu/polygon.c",
     "src/ui/accessible.c",
     "src/ui/control.c",
     "src/ui/draw.c",
@@ -81,6 +84,11 @@ const lunette_headers: []const []const u8 = &.{
     "src/bind/json.h",
     "src/bind/require.h",
     "src/bind/scheduler.h",
+    "src/gpu/draw.h",
+    "src/gpu/gpu.h",
+    "src/gpu/polygon.h",
+    "src/gpu/shaders/canvas_pixel.dxil",
+    "src/gpu/shaders/canvas_vertex.dxil",
     "src/render/render.h",
     "src/ui/accessible.h",
     "src/ui/edit.h",
@@ -170,7 +178,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "draw", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
