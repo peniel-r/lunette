@@ -885,16 +885,69 @@ static CallStatus control_add_child(Call *call) {
 
 // ---- Windows
 
+static bool read_pixel(Call *call, const Value *value, const char *name, int *out) {
+    if (value->kind == VALUE_INTEGER && (value->integer < INT_MIN || value->integer > INT_MAX)) {
+        call_misuse(call, "%s must be from %d to %d", name, INT_MIN, INT_MAX);
+        return false;
+    }
+    *out = value->kind == VALUE_INTEGER ? (int)value->integer : 0;
+    return true;
+}
+
+static bool read_layer(Call *call, const Value *value, Layer *out) {
+    static const char *const LAYERS[] = { [LAYER_NORMAL] = "normal", [LAYER_TOP] = "top", [LAYER_DESKTOP] = "desktop" };
+    for (int i = 0; i <= LAYER_DESKTOP && value->kind == VALUE_TEXT; i++) {
+        if (text_equals(value->text, LAYERS[i])) {
+            *out = (Layer)i;
+            return true;
+        }
+    }
+    if (value->kind == VALUE_TEXT) {
+        call_misuse(call, "layer must be 'normal', 'top' or 'desktop'");
+    }
+    return value->kind != VALUE_TEXT;
+}
+
 static CallStatus ui_window(Call *call) {
-    enum { TITLE, WIDTH_OF, HEIGHT_OF, RESIZABLE, SPACE, ON_CLOSE, MENUS };
+    enum {
+        TITLE,
+        WIDTH_OF,
+        HEIGHT_OF,
+        RESIZABLE,
+        SPACE,
+        ON_CLOSE,
+        MENUS,
+        FRAME,
+        X,
+        Y,
+        LAYER,
+        TASKBAR,
+        THROUGH,
+        BACKGROUND,
+        RADIUS,
+        ON_MOVE
+    };
     const Value  *fields  = call->arguments[0].list.items;
-    WindowOptions options = { .title        = fields[TITLE].text,
-                              .is_resizable = fields[RESIZABLE].kind != VALUE_BOOLEAN || fields[RESIZABLE].boolean,
-                              .on_close     = callback_of(&fields[ON_CLOSE]) };
+    WindowOptions options = { .title            = fields[TITLE].text,
+                              .is_resizable     = fields[RESIZABLE].kind != VALUE_BOOLEAN || fields[RESIZABLE].boolean,
+                              .on_close         = callback_of(&fields[ON_CLOSE]),
+                              .on_move          = callback_of(&fields[ON_MOVE]),
+                              .has_place        = fields[X].kind == VALUE_INTEGER || fields[Y].kind == VALUE_INTEGER,
+                              .has_frame        = fields[FRAME].kind != VALUE_BOOLEAN || fields[FRAME].boolean,
+                              .is_click_through = is_true(&fields[THROUGH]),
+                              .has_background   = fields[BACKGROUND].kind == VALUE_TEXT };
     if (!read_size(call, &fields[WIDTH_OF], "width", &options.width) ||
-        !read_size(call, &fields[HEIGHT_OF], "height", &options.height)) {
+        !read_size(call, &fields[HEIGHT_OF], "height", &options.height) ||
+        !read_size(call, &fields[RADIUS], "radius", &options.radius) ||
+        !read_pixel(call, &fields[X], "x", &options.x) || !read_pixel(call, &fields[Y], "y", &options.y) ||
+        !read_layer(call, &fields[LAYER], &options.layer)) {
         return CALL_MISUSE;
     }
+    if (options.has_background && !color_read(fields[BACKGROUND].text, &options.background)) {
+        return call_misuse(call, "%s", COLOR_REASON);
+    }
+    options.is_in_taskbar =
+        fields[TASKBAR].kind == VALUE_BOOLEAN ? fields[TASKBAR].boolean : options.layer != LAYER_DESKTOP;
     Control *content = begin(call, CONTROL_COLUMN, nullptr);
     if (content == nullptr) {
         return CALL_MISUSE;
@@ -944,6 +997,65 @@ static CallStatus window_is_open(Call *call) {
     return CALL_OK;
 }
 
+static CallStatus window_get_place(Call *call) {
+    RECT   place;
+    Value *numbers = arena_push(&call->app->call, 4 * sizeof(Value), alignof(Value));
+    if (!window_place(call->arguments[0].object, &place)) {
+        return CALL_OK;
+    }
+    if (numbers == nullptr) {
+        return call_misuse(call, "no memory for the result");
+    }
+    numbers[0]   = value_integer(place.left);
+    numbers[1]   = value_integer(place.top);
+    numbers[2]   = value_integer(place.right - place.left);
+    numbers[3]   = value_integer(place.bottom - place.top);
+    call->result = value_list(VALUE_LIST, numbers, 4);
+    return CALL_OK;
+}
+
+static CallStatus window_move_to(Call *call) {
+    int x, y;
+    if (!read_pixel(call, &call->arguments[1], "x", &x) || !read_pixel(call, &call->arguments[2], "y", &y)) {
+        return CALL_MISUSE;
+    }
+    window_move(call->arguments[0].object, x, y);
+    return CALL_OK;
+}
+
+static CallStatus window_change_layer(Call *call) {
+    Layer layer = LAYER_NORMAL;
+    if (!read_layer(call, &call->arguments[1], &layer)) {
+        return CALL_MISUSE;
+    }
+    window_set_layer(call->arguments[0].object, layer);
+    return CALL_OK;
+}
+
+static CallStatus window_change_click_through(Call *call) {
+    window_set_click_through(call->arguments[0].object, call->arguments[1].boolean);
+    return CALL_OK;
+}
+
+static CallStatus window_change_menu(Call *call) {
+    Window *window = call->arguments[0].object;
+    Menu   *menu   = nullptr;
+    Error   error  = {};
+    if (call->arguments[1].kind == VALUE_LIST) {
+        menu = menu_create(call->app, &call->arguments[1], &error);
+        if (menu == nullptr) {
+            return call_misuse(call, "%s", error.message);
+        }
+    }
+    if (window->handle == nullptr) { // Its functions would keep the window, and nobody lets go of them any more
+        menu_free(call->app, menu);
+        return CALL_OK;
+    }
+    menu_free(call->app, window->root->menu);
+    window->root->menu = menu;
+    return CALL_OK;
+}
+
 // ---- Dialogs
 
 static HWND owner_of(const Call *call) {
@@ -971,11 +1083,23 @@ static CallStatus ui_choose_folder(Call *call) {
 static const RecordType RECORDS[] = {
     { "WindowOptions",
       "title: string, width?: number, height?: number, resizable?: boolean, padding?: number, on_close?: function, "
-      "menus?: MenuItem[]",
+      "menus?: MenuItem[], frame?: boolean, x?: integer, y?: integer, layer?: string, taskbar?: boolean, "
+      "click_through?: boolean, background?: string, radius?: number, on_move?: function",
       "Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. "
       "`padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With "
       "`on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` "
-      "are at the top, each with `items`." },
+      "are at the top, each with `items`.\n\n"
+      "`x` and `y` are where its left top corner is, in pixels as `system.monitors` tells them. Without them it is in "
+      "the "
+      "middle. One that would be on no monitor comes to the nearest one. `on_move` gets both after the user has moved "
+      "it.\n\n"
+      "With `frame = false` it has no title and no border, and `radius` makes its corners round. The user moves it by "
+      "any place where no control is. A `background` such as `#10182080` lets half of what is behind it through, and "
+      "decides whether texts are light or dark; a contrast theme of Windows ignores it. `layer` is \"normal\", \"top\" "
+      "for above all others, or \"desktop\" for behind them: there it stays when Windows shows the desktop, and it "
+      "does "
+      "not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all "
+      "but those on the desktop. With `click_through` the mouse reaches what is behind it." },
     { "MenuItem",
       "text?: string, key?: string, on_click?: function, disabled?: boolean, checked?: boolean, items?: MenuItem[]",
       "Without a text it is a line. `key` is like \"Ctrl+S\", \"Ctrl+Shift+Z\" or \"F5\", and works everywhere in the "
@@ -1050,6 +1174,15 @@ static const Function FUNCTIONS[] = {
     { "Window:add", window_add, "control: Control", "", nullptr, "Adds a control below the others." },
     { "Window:set_title", window_title, "title: string", "", nullptr, "Changes the title." },
     { "Window:is_open", window_is_open, "", "boolean", nullptr, "Whether the user has not closed it yet." },
+    { "Window:place", window_get_place, "", "integer[]?", nullptr,
+      "Where it is: x, y, width and height in pixels, with its frame. `nil` once it is closed." },
+    { "Window:move", window_move_to, "x: integer, y: integer", "", nullptr,
+      "Moves its left top corner there. Does not call `on_move`." },
+    { "Window:set_layer", window_change_layer, "layer: string", "", nullptr, "Changes the `layer`." },
+    { "Window:set_click_through", window_change_click_through, "on: boolean", "", nullptr,
+      "Whether the mouse goes through it." },
+    { "Window:set_menu", window_change_menu, "items?: MenuItem[]", "", nullptr,
+      "Replaces the menu that a right click opens where no control has one of its own. Without items there is none." },
 
     { "column", ui_column, "controls: Control[], options?: GroupOptions", "Control", nullptr,
       "Puts controls below each other. Those with `grow` share the height that is left." },

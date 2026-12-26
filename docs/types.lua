@@ -1043,6 +1043,10 @@ local Window = {}
 function Window:close() end
 
 ---Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. `padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
+
+`x` and `y` are where its left top corner is, in pixels as `system.monitors` tells them. Without them it is in the middle. One that would be on no monitor comes to the nearest one. `on_move` gets both after the user has moved it.
+
+With `frame = false` it has no title and no border, and `radius` makes its corners round. The user moves it by any place where no control is. A `background` such as `#10182080` lets half of what is behind it through, and decides whether texts are light or dark; a contrast theme of Windows ignores it. `layer` is "normal", "top" for above all others, or "desktop" for behind them: there it stays when Windows shows the desktop, and it does not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all but those on the desktop. With `click_through` the mouse reaches what is behind it.
 ---@class WindowOptions
 ---@field title string
 ---@field width? number
@@ -1051,6 +1055,15 @@ function Window:close() end
 ---@field padding? number
 ---@field on_close? function
 ---@field menus? MenuItem[]
+---@field frame? boolean
+---@field x? integer
+---@field y? integer
+---@field layer? string
+---@field taskbar? boolean
+---@field click_through? boolean
+---@field background? string
+---@field radius? number
+---@field on_move? function
 
 ---Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and works everywhere in the window. `items` open next to it.
 ---@class MenuItem
@@ -1322,6 +1335,27 @@ function Window:set_title(title) end
 ---Whether the user has not closed it yet.
 ---@return boolean
 function Window:is_open() end
+
+---Where it is: x, y, width and height in pixels, with its frame. `nil` once it is closed.
+---@return integer[]?
+function Window:place() end
+
+---Moves its left top corner there. Does not call `on_move`.
+---@param x integer
+---@param y integer
+function Window:move(x, y) end
+
+---Changes the `layer`.
+---@param layer string
+function Window:set_layer(layer) end
+
+---Whether the mouse goes through it.
+---@param on boolean
+function Window:set_click_through(on) end
+
+---Replaces the menu that a right click opens where no control has one of its own. Without items there is none.
+---@param items? MenuItem[]
+function Window:set_menu(items) end
 
 ---Puts controls below each other. Those with `grow` share the height that is left.
 ---@param controls Control[]

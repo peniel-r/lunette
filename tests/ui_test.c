@@ -87,7 +87,42 @@ static CallStatus test_restyle(Call *call) {
     return CALL_OK;
 }
 
+// Of the newest window. On this desktop, Windows takes WS_EX_TRANSPARENT away, which is set together with
+// WS_EX_LAYERED. 1 above all others, 2 the mouse goes through it, 4 not in the taskbar, 8 with a frame
+static CallStatus test_kind(Call *call) {
+    HWND handle  = newest(call)->handle;
+    LONG style   = GetWindowLongW(handle, GWL_EXSTYLE);
+    call->result = value_integer(((style & WS_EX_TOPMOST) != 0) | ((style & WS_EX_LAYERED) != 0) << 1 |
+                                 ((style & WS_EX_TOOLWINDOW) != 0) << 2 |
+                                 ((GetWindowLongW(handle, GWL_STYLE) & WS_CAPTION) != 0) << 3);
+    return CALL_OK;
+}
+
+// Brings it to the front, and says whether it is behind all others of this test
+static CallStatus test_raise(Call *call) {
+    HWND handle = newest(call)->handle;
+    SetWindowPos(handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    wchar_t name[32] = L"";
+    for (HWND next = GetWindow(handle, GW_HWNDNEXT); next != nullptr; next = GetWindow(next, GW_HWNDNEXT)) {
+        GetClassNameW(next, name, 32);
+        if (wcscmp(name, L"LunetteWindow") == 0) {
+            call->result = value_boolean(false);
+            return CALL_OK;
+        }
+    }
+    call->result = value_boolean(true);
+    return CALL_OK;
+}
+
+static CallStatus test_is_dark(Call *call) {
+    call->result = value_boolean(newest(call)->style.is_dark);
+    return CALL_OK;
+}
+
 static const Function FUNCTIONS[] = {
+    { "kind", test_kind, "", "integer", nullptr, "." },
+    { "raise", test_raise, "", "boolean", nullptr, "." },
+    { "is_dark", test_is_dark, "", "boolean", nullptr, "." },
     { "click", test_click, "text: string, x?: number, y?: number, count?: integer", "", nullptr, "." },
     { "right_click", test_right_click, "text: string", "", nullptr, "." },
     { "key", test_key, "key: string", "boolean", nullptr, "." },
@@ -380,6 +415,78 @@ static const Script SCRIPTS[] = {
       "align must be 'left', 'center' or 'right'" },
     { "a wrong size of a text", "ui.label { text = 'a', size = 0.5 }", "size must be from 1 to 500" },
     { "the keyboard cannot go to a graph", "ui.graph {}:focus()", "a graph cannot be used with the keyboard" },
+
+    { "a window without a frame, at a place",
+      "local w = open({ ui.label { text = 'a' } }, { frame = false, x = 100, y = 50, width = 120, height = 60 })\n"
+      "local p = w:place() same(table.concat(p, ' '), '100 50 120 60') same(test.kind(), 0)\n"
+      "w:move(-20, 70) p = w:place() same(p[1], -20) same(p[2], 70) same(p[3], 120)\n"
+      "test.message(0x10, 0, 0) wait() same(w:is_open(), false) same(w:place(), nil) w:move(1, 1) w:set_layer('top') "
+      "w:set_click_through(true) w:set_menu { { text = 'a', on_click = function() w:close() end } }",
+      nullptr },
+    { "it is as large as what is in it",
+      "local w = open({ ui.ring {} }, { frame = false, padding = 4 }) local p = w:place() same(p[3], 80) same(p[4], "
+      "80) "
+      "w:close()",
+      nullptr },
+    { "a place with a frame",
+      "local w = open({}, { x = 30, y = 40 }) local p = w:place() same(p[1], 30) same(p[2], 40) same(test.kind(), 8) "
+      "w:close()",
+      nullptr },
+    { "a place on no monitor",
+      "for _, at in ipairs { { 90000, 90000 }, { -90000, 10 }, { 10, -2147483648 }, { 2147483647, 2147483647 } } do\n"
+      "local w = open({ ui.ring {} }, { frame = false, x = at[1], y = at[2] }) local p = w:place()\n"
+      "assert(p[1] >= 0 and p[2] >= 0 and p[1] < 20000 and p[2] < 20000, p[1] .. ' ' .. p[2]) w:close() end",
+      nullptr },
+    { "a place that is no number of Windows", "ui.window { title = '', x = 1 << 40 }", "x must be from" },
+    { "the one of a window that moves", "open {}:move(0, 1 << 40)", "y must be from" },
+    { "a script hears where the user has moved it",
+      "local at = '' local w = open({}, { frame = false, x = 10, y = 10, on_move = function(x, y) at = at .. x .. ',' "
+      ".. "
+      "y .. ' ' end })\n"
+      "test.message(0x231, 0, 0) wait() w:move(60, 70) test.message(0x232, 0, 0) wait()\n"
+      "test.message(0x231, 0, 0) test.message(0x232, 0, 0) wait() w:move(5, 5) wait() same(at, '60,70 ') w:close()",
+      nullptr },
+    { "a click beside the controls of one without a frame",
+      "local n = 0 local w = open({ ui.label { text = 'a' }, ui.button { text = 'b', on_click = function() n = n + 1 "
+      "end "
+      "} }, { frame = false })\n"
+      "test.click 'a' wait() test.click 'b' wait() same(n, 1) w:close()",
+      nullptr },
+    { "a window on the desktop is behind the others",
+      "local a = open {} local w = open({ ui.input { label = 'a' } }, { frame = false, layer = 'desktop' })\n"
+      "same(test.kind(), 4) same(test.raise(), true) wait() w:set_layer('normal') same(test.raise(), false)\n"
+      "w:set_layer('desktop') same(test.raise(), true) w:close() a:close()",
+      nullptr },
+    { "a window above the others",
+      "local w = open({}, { layer = 'top', taskbar = false }) same(test.kind(), 13) w:set_layer('desktop') "
+      "same(test.kind(), 12)\n"
+      "w:set_layer('top') same(test.kind(), 13) w:set_layer('normal') same(test.kind(), 12) w:close()",
+      nullptr },
+    { "a window that the mouse goes through",
+      "local w = open({}, { frame = false, click_through = true }) same(test.kind(), 2) w:set_click_through(false) "
+      "same(test.kind(), 0)\n"
+      "w:set_click_through(true) same(test.kind(), 2) wait() w:close()",
+      nullptr },
+    { "the background decides about the texts",
+      "for color, dark in pairs { ['#00000080'] = true, ['#ffffff20'] = false, ['#203040'] = true, ['#ffe080'] = false "
+      "} "
+      "do\n"
+      "local w = open({ ui.label { text = 'a' } }, { frame = false, background = color, radius = 8 }) wait()\n"
+      "same(test.is_dark(), dark) test.restyle() wait() same(test.is_dark(), dark) w:close() end",
+      nullptr },
+    { "a menu for the whole window",
+      "local got = '' local w = open({ ui.label { text = 'a' } }, { frame = false, height = 100 })\n"
+      "local function menu(name) return { { text = name, on_click = function() got = got .. name end } } end\n"
+      "w:set_menu(menu 'x') w:set_menu(menu 'y') test.right_click 'a' time.sleep(0.2) test.post_key 'Down' "
+      "test.post_key 'Enter' time.sleep(0.2) same(got, 'y')\n"
+      "test.right_click 'a' time.sleep(0.2) w:set_menu(menu 'z') collectgarbage() test.post_key 'Down' test.post_key "
+      "'Enter' time.sleep(0.2) assert(got == 'y' or got == 'yy', got)\n"
+      "w:set_menu() test.right_click 'a' time.sleep(0.05) w:close()",
+      nullptr },
+    { "a wrong layer", "ui.window { title = '', layer = 'back' }", "layer must be 'normal', 'top' or 'desktop'" },
+    { "a wrong layer later", "open {}:set_layer('back')", "layer must be 'normal', 'top' or 'desktop'" },
+    { "a wrong background", "ui.window { title = '', background = 'black' }", "a color is like" },
+    { "a wrong radius", "ui.window { title = '', radius = -1 }", "radius must be from 0" },
 
     { "anything at random",
       "math.randomseed(7) local function pick(t) return t[math.random(#t)] end local n = 0 local function f() n = n + "

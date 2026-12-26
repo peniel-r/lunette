@@ -43,6 +43,14 @@ static CallStatus release(Call *call) {
     return CALL_OK;
 }
 
+// Released before the function that got it has ended
+static CallStatus refuse(Call *call) {
+    callback_release(call->app, call->arguments[0].callback);
+    callback_release(call->app, call->arguments[0].callback);
+    event_post(call->app, call->arguments[0].callback, &(Value){});
+    return CALL_OK;
+}
+
 static CallStatus hold(Call *call) {
     loop_hold(call->app->loop, call->arguments[0].boolean ? 1 : -1);
     return CALL_OK;
@@ -129,6 +137,7 @@ static const Function FUNCTIONS[] = {
     { "post", post, "text?: string", "", nullptr, "." },
     { "post_number", post_number, "number: number", "", nullptr, "." },
     { "release", release, "", "", nullptr, "." },
+    { "refuse", refuse, "run: function", "", nullptr, "." },
     { "hold", hold, "on: boolean", "", nullptr, "." },
     { "modal", modal, "", "", nullptr, "." },
     { "tool", tool, "", "Tool", nullptr, "." },
@@ -166,6 +175,11 @@ static const Script SCRIPTS[] = {
       nullptr },
     { "after the release nothing is called",
       "local n = 0 test.keep(function() n = n + 1 end) test.post() test.release() time.sleep(0.01) assert(n == 0)",
+      nullptr },
+    { "a function that is not wanted is forgotten",
+      "local weak, n = setmetatable({}, { __mode = 'k' }), 0\n"
+      "for i = 1, 100 do local f = function() n = n + i end weak[f] = true test.refuse(f) end time.sleep(0.01)\n"
+      "collectgarbage() collectgarbage() assert(n == 0 and next(weak) == nil)",
       nullptr },
     { "functions are forgotten after the release, after a failure and after a mistake",
       "local weak = setmetatable({}, { __mode = 'k' })\n"

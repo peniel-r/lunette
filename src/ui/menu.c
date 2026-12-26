@@ -63,7 +63,7 @@ static bool read_key(Text text, MenuItem *item) {
 // ---- Life
 
 void menu_free(App *app, Menu *menu) {
-    if (menu == nullptr) {
+    if (menu == nullptr || --menu->users > 0) {
         return;
     }
     for (size_t i = 0; i < menu->count; i++) {
@@ -84,6 +84,7 @@ static Menu *create(App *app, const Value *items, Error *error, int depth) {
         error_set(error, "no_memory", "menu", "no memory for a menu, or too many in each other");
         return nullptr;
     }
+    menu->users = 1;
     menu->items = app_allocate(app, count * sizeof(MenuItem));
     menu->count = menu->items != nullptr ? count : 0;
     bool ok     = menu->items != nullptr || error_set(error, "no_memory", "menu", "no memory for a menu");
@@ -194,10 +195,11 @@ static size_t track(Window *window, HMENU menu, POINT at) {
     return chosen > 0 ? (size_t)chosen : 0;
 }
 
-void menu_show(Window *window, const Menu *menu, POINT at) {
+void menu_show(Window *window, Menu *menu, POINT at) {
     App      *app      = window->ui->app;
-    Commands *commands = calloc(1, sizeof(*commands)); // A copy, because a script can replace the menu meanwhile
+    Commands *commands = calloc(1, sizeof(*commands));
     HMENU     built    = commands != nullptr ? build(menu, commands) : nullptr;
+    menu->users++; // A script can replace it meanwhile, and its callbacks would belong to other functions then
     if (built != nullptr) {
         size_t chosen = track(window, built, at);
         if (chosen > 0) {
@@ -205,6 +207,7 @@ void menu_show(Window *window, const Menu *menu, POINT at) {
         }
         DestroyMenu(built);
     }
+    menu_free(app, menu);
     free(commands);
 }
 

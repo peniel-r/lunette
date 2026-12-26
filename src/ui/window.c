@@ -16,7 +16,10 @@ constexpr int     MESSAGES_AT_ONCE = 64;
 constexpr DWORD   STYLE            = WS_OVERLAPPEDWINDOW;
 constexpr DWORD   STYLE_FIXED      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
-enum { TIMER_CARET = 1, TIMER_TURN };
+constexpr DWORD STYLE_BARE = WS_POPUP;
+constexpr UINT  DESKTOP_MS = 100; // Windows tells that the desktop is there before it is
+
+enum { TIMER_CARET = 1, TIMER_TURN, TIMER_DESKTOP };
 
 static float scale_of(const Window *window) {
     return window->dpi / 96;
@@ -67,8 +70,12 @@ static void renew_renderer(Ui *ui) {
 }
 
 static void show_title_dark(const Window *window) {
-    BOOL is_dark = window->ui->style.is_dark;
+    BOOL is_dark = window->style.is_dark;
     DwmSetWindowAttribute(window->handle, DARK_TITLE, &is_dark, sizeof(is_dark));
+}
+
+static void restyle(Window *window) {
+    window->style = window->has_background ? style_on(window->background) : window->ui->style;
 }
 
 void ui_restyle(Ui *ui) {
@@ -77,6 +84,7 @@ void ui_restyle(Ui *ui) {
         renew_renderer(ui);
     }
     for (Window *window = ui->first; window != nullptr; window = window->next) {
+        restyle(window);
         show_title_dark(window);
         window_redraw(window, false);
     }
@@ -186,6 +194,141 @@ void window_caret_moved(Window *window) {
     }
 }
 
+// ---- Layers
+
+static bool is_class(HWND handle, const wchar_t *name) {
+    wchar_t its[32] = L"";
+    GetClassNameW(handle, its, 32);
+    return wcscmp(its, name) == 0;
+}
+
+static bool is_desktop(HWND handle) {
+    return is_class(handle, L"WorkerW") || is_class(handle, L"Progman");
+}
+
+static bool is_behind_desktop(HWND handle) {
+    for (handle = GetWindow(handle, GW_HWNDPREV); handle != nullptr; handle = GetWindow(handle, GW_HWNDPREV)) {
+        if (IsWindowVisible(handle) && is_desktop(handle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void put(const Window *window, HWND after) {
+    SetWindowPos(window->handle, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+// To show the desktop, Windows brings it to the front of all windows, also of those that belong to it for the user.
+// Only one that is always on top is above it then
+static void follow_desktop(Window *window) {
+    HWND front = GetForegroundWindow();
+    if (window->layer != LAYER_DESKTOP) {
+        return;
+    }
+    if (!window->is_lifted && is_behind_desktop(window->handle)) {
+        window->is_lifted = true;
+        put(window, HWND_TOPMOST);
+    } else if (window->is_lifted && front != nullptr && !is_desktop(front) && !is_class(front, WINDOW_CLASS)) {
+        window->is_lifted = false;
+        put(window, HWND_BOTTOM);
+    }
+}
+
+static BOOL CALLBACK follow_soon(HWND handle, LPARAM) {
+    if (is_class(handle, WINDOW_CLASS) && GetWindowLongPtrW(handle, GWLP_USERDATA) != 0) {
+        SetTimer(handle, TIMER_DESKTOP, DESKTOP_MS, nullptr);
+    }
+    return TRUE;
+}
+
+static void CALLBACK front_changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    EnumThreadWindows(GetCurrentThreadId(), follow_soon, 0);
+}
+
+static void watch_desktop(Ui *ui) {
+    bool is_needed = false;
+    for (const Window *window = ui->first; window != nullptr; window = window->next) {
+        is_needed = is_needed || window->layer == LAYER_DESKTOP;
+    }
+    if (is_needed && ui->desktop_hook == nullptr) {
+        ui->desktop_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, front_changed, 0,
+                                           0, WINEVENT_OUTOFCONTEXT);
+    } else if (!is_needed && ui->desktop_hook != nullptr) {
+        UnhookWinEvent(ui->desktop_hook);
+        ui->desktop_hook = nullptr;
+    }
+}
+
+void window_set_layer(Window *window, Layer layer) {
+    if (window->handle == nullptr) {
+        return;
+    }
+    Layer before      = window->layer;
+    window->layer     = layer;
+    window->is_lifted = false;
+    if (layer == LAYER_TOP) {
+        put(window, HWND_TOPMOST);
+    } else if (layer == LAYER_DESKTOP) {
+        put(window, HWND_BOTTOM);
+    } else if (before != LAYER_NORMAL) {
+        put(window, HWND_NOTOPMOST);
+    }
+    watch_desktop(window->ui);
+}
+
+void window_set_click_through(Window *window, bool on) {
+    constexpr LONG_PTR THROUGH = WS_EX_TRANSPARENT | WS_EX_LAYERED; // Other programs get the mouse only with both
+    if (window->handle != nullptr) {
+        LONG_PTR style = GetWindowLongPtrW(window->handle, GWL_EXSTYLE);
+        SetWindowLongPtrW(window->handle, GWL_EXSTYLE, on ? style | THROUGH : style & ~THROUGH);
+        if (on) {
+            SetLayeredWindowAttributes(window->handle, 0, 255, LWA_ALPHA);
+        }
+    }
+}
+
+bool window_place(const Window *window, RECT *place) {
+    return window->handle != nullptr && GetWindowRect(window->handle, place);
+}
+
+// Not where nobody would find it, as after a monitor was taken away
+static POINT find_place(int x, int y, int width, int height) {
+    // Far away, the right side would be beyond the numbers of Windows
+    constexpr int FAR_AWAY = 1'000'000;
+    x                      = x < -FAR_AWAY ? -FAR_AWAY : x > FAR_AWAY ? FAR_AWAY : x;
+    y                      = y < -FAR_AWAY ? -FAR_AWAY : y > FAR_AWAY ? FAR_AWAY : y;
+    RECT        wanted     = { x, y, x + width, y + height };
+    MONITORINFO monitor    = { .cbSize = sizeof(monitor) };
+    if (MonitorFromRect(&wanted, MONITOR_DEFAULTTONULL) == nullptr &&
+        GetMonitorInfoW(MonitorFromRect(&wanted, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        RECT work = monitor.rcWork;
+        x         = x + width > work.right ? work.right - width : x;
+        y         = y + height > work.bottom ? work.bottom - height : y;
+        x         = x < work.left ? work.left : x;
+        y         = y < work.top ? work.top : y;
+    }
+    return (POINT){ x, y };
+}
+
+void window_move(Window *window, int x, int y) {
+    RECT now;
+    if (window_place(window, &now)) {
+        POINT at = find_place(x, y, now.right - now.left, now.bottom - now.top);
+        SetWindowPos(window->handle, nullptr, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+static void tell_move(const Window *window) {
+    RECT now;
+    if (window->on_move == 0 || !window_place(window, &now) ||
+        (now.left == window->moved_from.left && now.top == window->moved_from.top)) {
+        return;
+    }
+    Value place[] = { value_integer(now.left), value_integer(now.top) };
+    event_call(window->ui->app, &(EventCall){ .callback = window->on_move, .arguments = place, .count = 2 });
+}
+
 // ---- Messages
 
 void window_keep_turning(Window *window, bool on) {
@@ -232,7 +375,12 @@ static void mouse_down(Window *window, float x, float y, POINT at) {
     window->clicks     = is_near && time - window->click_time <= GetDoubleClickTime() ? window->clicks % 3 + 1 : 1;
     window->click_time = time;
     window->click_at   = at;
-    window_mouse_down(window, x, y, window->clicks, is_down(VK_SHIFT));
+    if (!window_mouse_down(window, x, y, window->clicks, is_down(VK_SHIFT)) && !window->has_frame &&
+        window->handle != nullptr) {
+        ClientToScreen(window->handle, &at); // Windows moves it as if this were its title
+        SendMessageW(window->handle, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM((WORD)at.x, (WORD)at.y));
+        return;
+    }
     if (window->dragged != nullptr && window->handle != nullptr) {
         SetCapture(window->handle);
     }
@@ -323,8 +471,19 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
             resized(window);
             return true;
         case WM_GETMINMAXINFO:
-            limit_size(window, (MINMAXINFO *)lparam);
+            if (window->has_frame) {
+                limit_size(window, (MINMAXINFO *)lparam);
+            } else {
+                ((MINMAXINFO *)lparam)->ptMinTrackSize = (POINT){ 1, 1 };
+            }
             return true;
+        case WM_WINDOWPOSCHANGING: {
+            WINDOWPOS *change = (WINDOWPOS *)lparam;
+            if (window->layer == LAYER_DESKTOP && !window->is_lifted && (change->flags & SWP_NOZORDER) == 0) {
+                change->hwndInsertAfter = HWND_BOTTOM;
+            }
+            return false;
+        }
         case WM_DPICHANGED: {
             const RECT *place = (const RECT *)lparam;
             window->dpi       = LOWORD(wparam);
@@ -438,15 +597,24 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
         case WM_TIMER:
             if (wparam == TIMER_CARET) {
                 caret_blinks(window);
+            } else if (wparam == TIMER_DESKTOP) {
+                KillTimer(handle, TIMER_DESKTOP);
+                follow_desktop(window);
             } else {
                 loop_turn(ui->app->loop);
             }
             return true;
         case WM_ENTERSIZEMOVE: // Windows runs a loop of its own until the user lets go
+            window_place(window, &window->moved_from);
+            window_keep_turning(window, true);
+            return true;
         case WM_ENTERMENULOOP:
             window_keep_turning(window, true);
             return true;
         case WM_EXITSIZEMOVE:
+            tell_move(window);
+            window_keep_turning(window, false);
+            return true;
         case WM_EXITMENULOOP:
             window_keep_turning(window, false);
             return true;
@@ -529,7 +697,7 @@ bool ui_prepare(Ui *ui, Error *error) {
     return create_renderer(ui) || error_set(error, "unavailable", "window", "Windows cannot draw with Direct2D here");
 }
 
-// In the middle of the monitor that the user works on, as large as what is in it needs
+// In the middle of the monitor that the user works on if the app does not say where, as large as what is in it needs
 static void place(Window *window, const WindowOptions *options) {
     MONITORINFO monitor = { .cbSize = sizeof(monitor) };
     float       scale   = scale_of(window);
@@ -542,16 +710,17 @@ static void place(Window *window, const WindowOptions *options) {
     float width       = options->width;
     if (width <= 0) {
         width = ceilf(control_natural_width(window->root));
-        width = width < WIDTH_LEAST ? WIDTH_LEAST : width > WIDTH_MOST ? WIDTH_MOST : width;
+        width = width < WIDTH_LEAST && window->has_frame ? WIDTH_LEAST : width > WIDTH_MOST ? WIDTH_MOST : width;
     }
-    width           = width < most_width ? width : most_width;
-    float height    = options->height > 0 ? options->height : ceilf(control_height(window->root, width));
-    height          = height < most_height ? height : most_height;
-    int full_width  = (int)(width * scale) + frame.right - frame.left;
-    int full_height = (int)(height * scale) + frame.bottom - frame.top;
-    SetWindowPos(window->handle, nullptr, (monitor.rcWork.left + monitor.rcWork.right - full_width) / 2,
-                 (monitor.rcWork.top + monitor.rcWork.bottom - full_height) / 2, full_width, full_height,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    width             = width < most_width ? width : most_width;
+    float height      = options->height > 0 ? options->height : ceilf(control_height(window->root, width));
+    height            = height < most_height ? height : most_height;
+    int   full_width  = (int)(width * scale) + frame.right - frame.left;
+    int   full_height = (int)(height * scale) + frame.bottom - frame.top;
+    POINT at          = { (monitor.rcWork.left + monitor.rcWork.right - full_width) / 2,
+                          (monitor.rcWork.top + monitor.rcWork.bottom - full_height) / 2 };
+    at                = options->has_place ? find_place(options->x, options->y, full_width, full_height) : at;
+    SetWindowPos(window->handle, nullptr, at.x, at.y, full_width, full_height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static bool add_bar(Window *window, Menu *menus) {
@@ -584,9 +753,16 @@ static bool add_bar(Window *window, Menu *menus) {
 static bool create_handle(Window *window, const WindowOptions *options) {
     wchar_t title[256] = L"";
     MultiByteToWideChar(CP_UTF8, 0, options->title.data, (int)options->title.length, title, 255);
-    window->handle =
-        CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, WINDOW_CLASS, title, options->is_resizable ? STYLE : STYLE_FIXED,
-                        CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    // On its monitor from the start, because that decides about its scale
+    POINT at       = options->has_place ? find_place(options->x, options->y, 100, 100) : (POINT){};
+    int   usual    = !options->has_place && options->has_frame ? CW_USEDEFAULT : 0;
+    DWORD more     = WS_EX_NOREDIRECTIONBITMAP | (options->is_in_taskbar ? 0 : WS_EX_TOOLWINDOW);
+    window->handle = CreateWindowExW(more, WINDOW_CLASS, title,
+                                     !options->has_frame     ? STYLE_BARE
+                                     : options->is_resizable ? STYLE
+                                                             : STYLE_FIXED,
+                                     options->has_place ? at.x : usual, options->has_place ? at.y : usual, 100, 100,
+                                     nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     return window->handle != nullptr;
 }
 
@@ -594,7 +770,15 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
     Window *window = ui_prepare(ui, error) ? app_allocate(ui->app, sizeof(*window)) : nullptr;
     bool    ok     = window != nullptr;
     if (ok) {
-        *window         = (Window){ .ui = ui, .users = 1, .is_resizable = options->is_resizable, .needs_layout = true };
+        *window = (Window){ .ui             = ui,
+                            .users          = 1,
+                            .is_resizable   = options->is_resizable,
+                            .needs_layout   = true,
+                            .has_frame      = options->has_frame,
+                            .has_background = options->has_background,
+                            .background     = options->background,
+                            .radius         = options->radius };
+        restyle(window);
         window->root    = control_create(ui, CONTROL_COLUMN);
         window->content = content;
         ok = window->root != nullptr && (options->bar_menus == nullptr || add_bar(window, options->bar_menus));
@@ -619,6 +803,7 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
     window->root->window = window;
     window->dpi          = (float)GetDpiForWindow(window->handle);
     window->on_close     = options->on_close;
+    window->on_move      = options->on_move;
     window->users++; // The user
     window->next = ui->first;
     ui->first    = window;
@@ -630,8 +815,13 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
     paint(window); // Before it is there, so that it does not appear empty
     window_key(window, VK_TAB, false, false, false);
     window->shows_focus = false;
-    ShowWindow(window->handle, SW_SHOWNORMAL);
-    if (window->handle != nullptr) {
+    window_set_layer(window, options->layer);
+    if (options->is_click_through) {
+        window_set_click_through(window, true);
+    }
+    // One on the desktop does not disturb whatever the user is doing
+    ShowWindow(window->handle, window->layer == LAYER_DESKTOP ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
+    if (window->handle != nullptr && window->layer != LAYER_DESKTOP) {
         SetForegroundWindow(window->handle);
     }
     return window;
@@ -674,8 +864,10 @@ void window_close(Window *window) {
         place = &(*place)->next;
     }
     *place = window->next;
+    watch_desktop(ui);
     callback_release(ui->app, window->on_close);
-    window->on_close = 0;
+    callback_release(ui->app, window->on_move);
+    window->on_close = window->on_move = 0;
     // Functions often use the control they belong to. Then each would keep the other one for ever
     for (Control *control = window->root; control != nullptr; control = control_next(window->root, control)) {
         control_forget_callbacks(control);

@@ -39,7 +39,7 @@ static uint32_t accent_color(bool is_dark) {
                      : 0xFF005FB8;
 }
 
-Style style_get(void) {
+static Style create_style(bool is_dark) {
     if (is_contrast()) {
         uint32_t text = system_color(COLOR_WINDOWTEXT), background = system_color(COLOR_WINDOW);
         return (Style){ .background   = background,
@@ -58,8 +58,6 @@ Style style_get(void) {
                         .focus        = text,
                         .is_contrast  = true };
     }
-    bool is_dark =
-        read_number(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", 1) == 0;
     if (is_dark) {
         return (Style){ .background   = 0xFF202020,
                         .text         = 0xFFFFFFFF,
@@ -91,6 +89,21 @@ Style style_get(void) {
                     .selection    = 0xFFE6E6E6,
                     .on_selection = 0xFF1B1B1B,
                     .focus        = 0xFF1B1B1B };
+}
+
+Style style_get(void) {
+    return create_style(read_number(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                    L"AppsUseLightTheme", 1) == 0);
+}
+
+Style style_on(uint32_t background) {
+    uint32_t brightness =
+        (299 * (background >> 16 & 255) + 587 * (background >> 8 & 255) + 114 * (background & 255)) / 1000;
+    Style style = create_style(brightness < 128);
+    if (!style.is_contrast) {
+        style.background = background;
+    }
+    return style;
 }
 
 float text_scale_get(void) {
@@ -557,8 +570,13 @@ static void draw_tree(const Canvas *c, Control *control) {
 }
 
 bool window_draw(Window *window) {
-    Canvas canvas = { window, window->surface, &window->ui->style, window->ui };
-    surface_begin(window->surface, canvas.style->background);
+    Canvas   canvas     = { window, window->surface, &window->style, window->ui };
+    uint32_t background = canvas.style->background;
+    bool     is_round   = window->radius > 0 && !window->has_frame;
+    surface_begin(window->surface, is_round ? 0 : background);
+    if (is_round) {
+        surface_fill(window->surface, window->root->box, window->radius, background);
+    }
     draw_tree(&canvas, window->root);
     return surface_end(window->surface);
 }

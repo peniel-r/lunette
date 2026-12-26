@@ -152,12 +152,18 @@ static double seconds_since_last(CanvasView *view) {
     return seconds < DELAY_MAX ? seconds : DELAY_MAX;
 }
 
+// Nothing can be seen through a canvas
+static uint32_t background_of(const Control *control) {
+    const Window *window = control_window(control);
+    return 0xFF000000 | (window != nullptr ? &window->style : &control->ui->style)->background;
+}
+
 static void begin_frame(CanvasView *view) {
     App *app        = view->control->ui->app;
     view->is_wanted = false;
     glyphs_begin(gpu_glyphs(view->control->ui->gpu));
     draw_begin(view->draw, (float)view->width_px / view->scale, (float)view->height_px / view->scale, view->scale,
-               view->has_background ? view->background : view->control->ui->style.background);
+               view->has_background ? view->background : background_of(view->control));
     if (view->on_frame == 0) {
         show(view);
         ask(view);

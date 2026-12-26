@@ -7,6 +7,7 @@
 typedef struct CallbackSlot {
     uint32_t next; // In one of the lists
     bool     is_used;
+    bool     is_unwanted; // Released while it was pending
 } CallbackSlot;
 
 constexpr uint32_t CALLBACKS_MAX = 1 << 20;
@@ -41,12 +42,17 @@ Callback events_take(Events *events) {
     }
     Callback callback = pop(events, &events->free);
     push(events, &events->pending, callback);
+    events->slots[callback - 1].is_unwanted = false;
     return callback;
 }
 
 void events_keep(Events *events) {
     for (Callback callback; (callback = pop(events, &events->pending)) != 0;) {
-        events->slots[callback - 1].is_used = true;
+        CallbackSlot *slot = &events->slots[callback - 1];
+        slot->is_used      = !slot->is_unwanted;
+        if (slot->is_unwanted) {
+            push(events, &events->released, callback);
+        }
     }
 }
 
@@ -61,6 +67,8 @@ void callback_release(App *app, Callback callback) {
     if (callback != 0 && events->slots[callback - 1].is_used) {
         events->slots[callback - 1].is_used = false;
         push(events, &events->released, callback);
+    } else if (callback != 0) {
+        events->slots[callback - 1].is_unwanted = true; // If it is pending. Otherwise this changes nothing
     }
 }
 

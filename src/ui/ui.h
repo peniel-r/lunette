@@ -47,8 +47,9 @@ typedef struct {
     bool           has_com; // Screen readers need it on this thread
     Window        *first;
     CanvasView    *canvases;
-    struct Gpu    *gpu;   // Created with the first frame of a canvas. It stays until the app ends
-    struct Clock  *clock; // As well
+    HWINEVENTHOOK  desktop_hook; // As long as a window is on the desktop
+    struct Gpu    *gpu;          // Created with the first frame of a canvas. It stays until the app ends
+    struct Clock  *clock;        // As well
     HWND           clock_target;
     int            gpu_losses;
     struct Driver *driver; // While it loads
@@ -131,6 +132,12 @@ struct Control {
     float   content_width;
 };
 
+typedef enum {
+    LAYER_NORMAL,
+    LAYER_TOP,     // Above all other windows
+    LAYER_DESKTOP, // Behind them. Stays when Windows shows the desktop
+} Layer;
+
 struct Window {
     Ui         *ui;
     int         users;
@@ -139,9 +146,17 @@ struct Window {
     Surface    *surface;
     Accessible *accessible;
     Control    *root, *bar, *content; // The outermost one, and in it the menus and what the app has added
-    Callback    on_close;
+    Callback    on_close, on_move;
     float       dpi;
     bool        is_resizable, needs_layout, is_active;
+    Style       style;     // The one of the Ui, or one that goes with the background
+    bool        has_frame; // Without one, the user moves it by what is no control
+    bool        is_lifted; // On the desktop, above the desktop that Windows has brought to the front
+    bool        has_background;
+    uint32_t    background;
+    float       radius;
+    Layer       layer;
+    RECT        moved_from;  // Where the user began to move it
     bool        shows_focus; // Since the keyboard was used
     Control    *focus, *hot; // What the keyboard and the pointer are at
 
@@ -221,6 +236,7 @@ Box   slider_track(const Control *slider);
 // ---- draw.c
 
 Style    style_get(void);
+Style    style_on(uint32_t background); // As far as Windows leaves the colors to the app
 float    text_scale_get(void);
 bool     window_draw(Window *window);                                   // False when the device is lost
 WideText slider_text(const Control *slider, wchar_t buffer[static 32]); // Its value
@@ -237,7 +253,7 @@ void     control_replace_text(Control *control, WideText text);   // What is sel
 void     window_set_focus(Window *window, Control *control, bool by_keyboard);
 Control *window_at(Window *window, float x, float y); // The innermost one. nullptr: none
 void     window_mouse_move(Window *window, float x, float y);
-void     window_mouse_down(Window *window, float x, float y, int clicks, bool shift);
+bool     window_mouse_down(Window *window, float x, float y, int clicks, bool shift); // False: nothing is there
 void     window_mouse_up(Window *window, float x, float y);
 // A button on a canvas, from 0. False: it is not for one
 bool     window_canvas_button(Window *window, int button, bool is_down, float x, float y);
@@ -260,6 +276,7 @@ typedef struct MenuItem {
 } MenuItem;
 
 struct Menu {
+    int       users; // Its control or window, and whoever shows it right now
     MenuItem *items;
     size_t    count;
 };
@@ -268,7 +285,7 @@ struct Menu {
 Menu *menu_create(App *app, const Value *items, Error *error);
 void  menu_free(App *app, Menu *menu);
 // Shows a menu of Windows and waits, while tasks go on. Posts on_click. In pixels of the screen
-void menu_show(Window *window, const Menu *menu, POINT at);
+void menu_show(Window *window, Menu *menu, POINT at);
 // Returns the chosen one, from 1. 0: none
 size_t menu_choose(Window *window, const Strings *items, size_t selected, POINT at);
 bool   menu_key(App *app, const Menu *menu, WPARAM key, bool control, bool shift, bool alt); // Whether one has this key
@@ -279,8 +296,16 @@ typedef struct {
     Text     title;
     float    width, height; // Of the client area. 0: as needed
     bool     is_resizable;
-    Callback on_close;
+    Callback on_close, on_move;
     Menu    *bar_menus; // Belongs to the window afterwards, also after a failure
+    bool     has_place, has_frame;
+    int      x, y;          // Of the whole window, in pixels of the screen
+    bool     is_in_taskbar; // And in Alt+Tab
+    bool     is_click_through;
+    Layer    layer;
+    bool     has_background;
+    uint32_t background; // 0xAARRGGBB
+    float    radius;     // Without a frame
 } WindowOptions;
 
 // Shows it. `content` belongs to the window if this succeeds, which then has two users: the user and the caller
@@ -291,11 +316,16 @@ bool    ui_prepare(Ui *ui, Error *error); // Needed before any text can be measu
 void    window_redraw(Window *window, bool needs_layout);
 void    window_update(Window *window); // Lays it out now if that is needed
 void    window_set_title(Window *window, Text title);
-void    window_forget(Window *window, Control *control); // It has left the window
-POINT   window_to_screen(const Window *window, float x, float y);
-bool    window_is_typing(const Window *window, const Control *control); // It has the focus
-void    window_caret_moved(Window *window); // Shows it, and tells input methods and magnifiers where it is
-void    ui_restyle(Ui *ui);                 // After Windows has other colors or another size of text
+// These do nothing once it is closed
+bool  window_place(const Window *window, RECT *place); // In pixels of the screen. False once it is closed
+void  window_move(Window *window, int x, int y);
+void  window_set_layer(Window *window, Layer layer);
+void  window_set_click_through(Window *window, bool on);
+void  window_forget(Window *window, Control *control); // It has left the window
+POINT window_to_screen(const Window *window, float x, float y);
+bool  window_is_typing(const Window *window, const Control *control); // It has the focus
+void  window_caret_moved(Window *window); // Shows it, and tells input methods and magnifiers where it is
+void  ui_restyle(Ui *ui);                 // After Windows has other colors or another size of text
 
 // Tasks go on in a loop that Windows runs by itself, such as the one of a menu
 void window_keep_turning(Window *window, bool on);

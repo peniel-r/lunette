@@ -335,10 +335,13 @@ static void press_edit(Window *window, Control *control, float x, float y, int c
     edited(control, false);
 }
 
-void window_mouse_down(Window *window, float x, float y, int clicks, bool shift) {
+bool window_mouse_down(Window *window, float x, float y, int clicks, bool shift) {
     Control *control = window_at(window, x, y);
-    if (press_scroll_bar(window, x, y) || control == nullptr || !control_takes_focus(control)) {
-        return;
+    if (press_scroll_bar(window, x, y)) {
+        return true;
+    }
+    if (control == nullptr || !control_takes_focus(control)) {
+        return false;
     }
     if (control->kind != CONTROL_MENU) {
         window_set_focus(window, control, false);
@@ -385,6 +388,7 @@ void window_mouse_down(Window *window, float x, float y, int clicks, bool shift)
         default:
             break;
     }
+    return true;
 }
 
 void window_mouse_up(Window *window, float x, float y) {

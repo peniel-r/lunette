@@ -790,6 +790,26 @@ Changes the title.
 
 Whether the user has not closed it yet.
 
+### `Window:place()` → `integer[]?`
+
+Where it is: x, y, width and height in pixels, with its frame. `nil` once it is closed.
+
+### `Window:move(x: integer, y: integer)`
+
+Moves its left top corner there. Does not call `on_move`.
+
+### `Window:set_layer(layer: string)`
+
+Changes the `layer`.
+
+### `Window:set_click_through(on: boolean)`
+
+Whether the mouse goes through it.
+
+### `Window:set_menu(items?: MenuItem[])`
+
+Replaces the menu that a right click opens where no control has one of its own. Without items there is none.
+
 ### `ui.column(controls: Control[], options?: GroupOptions)` → `Control`
 
 Puts controls below each other. Those with `grow` share the height that is left.
@@ -978,6 +998,10 @@ Lets the user choose a folder. Waits.
 
 Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. `padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With `on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` are at the top, each with `items`.
 
+`x` and `y` are where its left top corner is, in pixels as `system.monitors` tells them. Without them it is in the middle. One that would be on no monitor comes to the nearest one. `on_move` gets both after the user has moved it.
+
+With `frame = false` it has no title and no border, and `radius` makes its corners round. The user moves it by any place where no control is. A `background` such as `#10182080` lets half of what is behind it through, and decides whether texts are light or dark; a contrast theme of Windows ignores it. `layer` is "normal", "top" for above all others, or "desktop" for behind them: there it stays when Windows shows the desktop, and it does not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all but those on the desktop. With `click_through` the mouse reaches what is behind it.
+
 - `title: string`
 - `width?: number`
 - `height?: number`
@@ -985,6 +1009,15 @@ Sizes are in units of 1/96 inch, without the frame. Without them, the window is 
 - `padding?: number`
 - `on_close?: function`
 - `menus?: MenuItem[]`
+- `frame?: boolean`
+- `x?: integer`
+- `y?: integer`
+- `layer?: string`
+- `taskbar?: boolean`
+- `click_through?: boolean`
+- `background?: string`
+- `radius?: number`
+- `on_move?: function`
 
 ### MenuItem
 
