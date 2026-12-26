@@ -36,6 +36,10 @@ const lunette_sources: []const []const u8 = &.{
     "src/bind/json.c",
     "src/bind/require.c",
     "src/bind/scheduler.c",
+    "src/audio/decode.c",
+    "src/audio/mixer.c",
+    "src/audio/player.c",
+    "src/audio/recorder.c",
     "src/gpu/decode.c",
     "src/gpu/draw.c",
     "src/gpu/glyphs.c",
@@ -56,6 +60,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/ui/menu.c",
     "src/ui/parts.c",
     "src/ui/window.c",
+    "src/modules/audio.c",
     "src/modules/buffer.c",
     "src/modules/channel.c",
     "src/modules/clipboard.c",
@@ -102,6 +107,11 @@ const lunette_headers: []const []const u8 = &.{
     "src/bind/json.h",
     "src/bind/require.h",
     "src/bind/scheduler.h",
+    "src/audio/decode.h",
+    "src/audio/mixer.h",
+    "src/audio/player.h",
+    "src/audio/recorder.h",
+    "src/audio/ring.h",
     "src/gpu/decode.h",
     "src/gpu/draw.h",
     "src/gpu/glyphs.h",
@@ -135,7 +145,7 @@ const lunette_headers: []const []const u8 = &.{
 const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
 const lunette_libraries: []const []const u8 = &.{
     "advapi32", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32", "hid",
-    "imm32",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
+    "imm32", "mfuuid",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
 };
 const render_source = "src/render/render.cpp";
 
@@ -208,7 +218,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -256,7 +266,7 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    for ([_][2][]const u8{ .{ "comets", "1 file is" }, .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "water", "1 file is" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "comets", "1 file is" }, .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));

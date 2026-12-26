@@ -662,11 +662,13 @@ static int set_up(lua_State *L) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, ERROR_TYPE);
     lua_newtable(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, CALLBACKS);
-    for (size_t i = 0; i < setup->count; i++) {
-        const Module *module = setup->modules[i];
-        for (const ObjectType *const *type = module->types; type != nullptr && *type != nullptr; type++) {
+    for (size_t i = 0; i < setup->count; i++) { // All of them first: functions name types of later modules too
+        for (const ObjectType *const *type = setup->modules[i]->types; type != nullptr && *type != nullptr; type++) {
             create_type(L, setup->scheduler, *type);
         }
+    }
+    for (size_t i = 0; i < setup->count; i++) {
+        const Module *module = setup->modules[i];
         lua_newtable(L);
         for (size_t j = 0; j < module->function_count; j++) {
             if (!add_function(L, setup, module, &module->functions[j])) {

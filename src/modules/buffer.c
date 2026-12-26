@@ -3,8 +3,6 @@
 
 #include <stdckdint.h>
 
-typedef enum { ELEMENT_U8, ELEMENT_I16, ELEMENT_I32, ELEMENT_F32, ELEMENT_F64 } ElementKind;
-
 static const struct {
     const char *name;
     size_t      size;
@@ -36,17 +34,33 @@ static void destroy(void *object) {
 
 const ObjectType BUFFER_TYPE = { .name = "Buffer", .destroy = destroy };
 
-bool buffer_bytes_of(const void *object, const uint8_t **bytes, size_t *size) {
+BufferView buffer_view(const void *object) {
     const Buffer *buffer = object;
-    *bytes               = buffer->data;
-    *size                = buffer->count;
-    return buffer->kind == ELEMENT_U8;
+    return (BufferView){ buffer->kind, buffer->count, size_of(buffer), buffer->data };
+}
+
+void *buffer_create(App *app, ElementKind kind, size_t count) {
+    size_t  size;
+    Buffer *buffer = app_allocate(app, sizeof(*buffer));
+    if (buffer == nullptr) {
+        return nullptr;
+    }
+    *buffer = (Buffer){ .app = app, .kind = kind };
+    if (!ckd_mul(&size, count, ELEMENTS[kind].size)) {
+        buffer->data  = app_allocate(app, size);
+        buffer->count = buffer->data != nullptr ? count : 0;
+    }
+    if (buffer->data == nullptr) {
+        app_free(app, buffer, sizeof(*buffer));
+        return nullptr;
+    }
+    return buffer;
 }
 
 static CallStatus buffer_new(Call *call) {
     Text    name  = call->arguments[0].text;
     int64_t count = call->arguments[1].integer;
-    size_t  kind  = 0, size;
+    size_t  kind  = 0;
     while (kind < sizeof(ELEMENTS) / sizeof(ELEMENTS[0]) && !text_equals(name, ELEMENTS[kind].name)) {
         kind++;
     }
@@ -56,16 +70,8 @@ static CallStatus buffer_new(Call *call) {
     if (count < 0) {
         return call_misuse(call, "count must not be negative");
     }
-    Buffer *buffer = app_allocate(call->app, sizeof(*buffer));
-    if (buffer != nullptr) {
-        *buffer = (Buffer){ .app = call->app, .kind = (ElementKind)kind };
-        if (!ckd_mul(&size, count, ELEMENTS[kind].size)) {
-            buffer->data  = app_allocate(call->app, size);
-            buffer->count = buffer->data != nullptr ? (size_t)count : 0;
-        }
-    }
-    if (buffer == nullptr || buffer->data == nullptr) {
-        app_free(call->app, buffer, sizeof(*buffer));
+    Buffer *buffer = buffer_create(call->app, (ElementKind)kind, (size_t)count);
+    if (buffer == nullptr) {
         return call_fail(call, "no_memory", "create", "no memory for %lld elements", (long long)count);
     }
     return call_return_object(call, &BUFFER_TYPE, buffer);

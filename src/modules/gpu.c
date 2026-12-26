@@ -345,9 +345,10 @@ static CallStatus picture_write_pixels(Call *call) {
     int64_t        all_width = picture_width(picture), all_height = picture_height(picture);
     int64_t        x = integer_or(&arguments[2], 0), y = integer_or(&arguments[3], 0);
     int64_t        width = integer_or(&arguments[4], all_width - x), height = integer_or(&arguments[5], all_height - y);
-    const uint8_t *from;
-    size_t         size, pitch;
-    if (!buffer_bytes_of(arguments[1].object, &from, &size)) {
+    BufferView     buffer = buffer_view(arguments[1].object);
+    const uint8_t *from   = buffer.data;
+    size_t         size   = buffer.size, pitch;
+    if (buffer.kind != ELEMENT_U8) {
         return call_misuse(call, "the buffer must be of u8");
     }
     if (x < 0 || y < 0 || x > all_width || y > all_height || width < 1 || height < 1 || width > all_width - x ||

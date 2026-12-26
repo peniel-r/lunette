@@ -465,7 +465,7 @@ static void check_commands(void) {
         check(runs == CASES[i].runs && strstr(text, CASES[i].run_says) != nullptr && GetTickCount64() - before < 5'000,
               what, text);
     }
-    ok = write_app("app", "app.toml", "name = 'app'\n[capabilities]\naudio.play = true");
+    ok = write_app("app", "app.toml", "name = 'app'\n[capabilities]\nno.such = true");
     capture();
     bool        runs = run_app(folder_of("app"), nullptr, 0) || run_check(folder_of("app"));
     const char *text = captured();

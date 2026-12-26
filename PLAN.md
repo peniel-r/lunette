@@ -62,10 +62,14 @@ Ideas: pictures of a canvas for tests of apps, drawing into a picture, sprites i
 
 ## 5 Audio and devices
 
-- [ ] Playback, streaming, mixing, recording
-- [ ] Serial ports, from termica; HID
+- [x] Playback, streaming, mixing, recording, see [DESIGN.md](DESIGN.md#sound)
+- [x] Serial ports, from termica; HID
+- [x] `examples/synth`
+- [ ] Try it with a microphone, a device at a serial port, and a controller over HID
 
-Done when sound has no gaps while Lua is held up on purpose.
+Done when sound has no gaps while Lua is held up on purpose. Measured, see DESIGN.md.
+
+Ideas: choosing a device, seeking in music, effects, MIDI, recording what other programs play.
 
 ## 6 Isolation
 

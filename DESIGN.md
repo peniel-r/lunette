@@ -14,10 +14,10 @@ A runtime, not a Windows service: services run in session 0, where there is no d
             tasks, checks of every call                 → kernel, modules
  kernel     life of an app, its files, handles, capabilities,
             loop for timers and workers                 → platform, base
- modules    ui, gpu, gamepad, fs, process, net, ...;
-            later audio, device                         → ui, gpu, kernel, platform, base
+ modules    ui, gpu, audio, fs, net, serial, ...        → ui, gpu, audio, kernel, platform, base
  ui         windows, controls, menus, screen readers,
             the canvas and its clock                    → gpu, kernel, render, base
+ audio      the mixer, decoding, the sound device       → kernel, platform, base
  gpu        frames of a canvas, texts and pictures
             on the graphics card                        → kernel, render, platform, base
  render     Direct2D behind a C interface               → nothing
@@ -50,7 +50,7 @@ Arenas reserve address space and commit it as they grow, so pointers stay valid.
 
 **Zero copy.** `buffer` is memory outside of Lua with typed views, for pixels, samples and vertices. A view of memory that belongs to the GPU or to a callback is valid only for that frame or callback; its generation number makes later use an error. Long text from files can reach Lua through `lua_pushexternalstring` of Lua 5.5 without a copy. Copying is right wherever the owner is unclear.
 
-**Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the task. Workers never touch Lua. See [Tasks](#tasks). The audio thread reads from a ring buffer and never waits for Lua.
+**Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the task. Workers never touch Lua. See [Tasks](#tasks). The audio thread never waits for anyone, see [Sound](#sound).
 
 **Descriptors.** A module lists its functions in a table: name, function, parameters, result, capability, one sentence. The table produces the checks at run time, `docs/reference.md`, and `docs/types.lua` for editors. There is no second place to forget: `zig build docs` writes both files, and the tests fail when they are out of date.
 
@@ -226,6 +226,28 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 
 `zig build bench` measures a frame, `tests/gpu_test.c` and `tests/canvas_test.c` read pixels back from the card. Not tested: cards of AMD and Intel, a PC with two cards, scaling that changes between monitors, a real reset of the card, input methods, real gamepads.
 
+## Sound
+
+`src/audio/mixer.c` adds up to 64 voices, on the thread of the sound device. The main thread fills a voice, starts it, and then changes only atomic values, such as its volume. So the audio thread takes no lock, allocates nothing, and nothing that Lua does can hold it up.
+
+- **Everything inside is f32, stereo, 48,000 Hz.** SDL converts when something is loaded or written. A sound that plays as it is costs an addition for each sample; another speed adds a curve through four of them.
+- **No clicks.** Every change of volume, place, pause and stop takes 5 ms or more. What is louder than 0.8 is bent, so that many sounds at once do not crackle.
+- **The codecs are those of Windows** (Media Foundation), loaded with the first file: WAV, MP3, AAC, FLAC, WMA. They run in the process of the app, on files that the app may read. 240 damaged files did no harm.
+- **A thread of the player** opens the device, decodes music a second ahead, and closes the device after 5 seconds of silence, or the PC could not go to sleep. Without a device, time passes all the same, so nobody waits forever for the end of a sound.
+- **A stream of a script** is a ring between its task and the audio thread. It begins to play when it is half full. How long Lua may be busy is up to its `seconds`; `Voice:gaps` counts what went wrong.
+- **Recording** goes into a ring for 10 seconds. If nobody reads, the newest is lost and counted.
+- **The device is the one chosen in Windows**, which has a setting for each program.
+
+Measured with a recording of what Windows plays: a sine of 1 kHz, during which Lua was busy twice for 1.9 seconds, has not one sample that is wrong, neither as a sound nor as a stream. The first sound is heard after 34 ms. 32 sounds with another speed and 2 of music need 6% of a core. Not tested: devices that are pulled out while they play, Bluetooth, more than two channels, a microphone (only one that SDL pretends to have).
+
+## Devices
+
+Named pipes, serial ports and HID devices are the same in `modules/channel.c`: a handle, one task that reads and one that writes, with time limits, and an end for both when it is closed. What was read when the time was over stays for the next call. Drivers disagree about what to say when a device is pulled out; it is always `closed` here.
+
+app.toml lists ports by name and HID devices by the ids of maker and product. Windows refuses keyboards and mice, so no app can read passwords this way.
+
+Not tested: a device at a real serial port, and reports of a real controller. The development PC has a COM1 with nothing on it, which opens, waits and closes, and its HID devices can be listed.
+
 ## Windows and forms
 
 `src/ui` knows nothing of Lua, `src/modules/ui.c` nothing of drawing. `tests/ui_test.c` plays the user on a desktop that nobody sees, `tests/accessible_test.c` the screen reader.
@@ -261,7 +283,7 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 - **Lua 5.5**: `lua_pushexternalstring`. brim and termica use 5.4.7, which does not have it.
 - **`zig build`**: the recipe for SDL exists there. Zig has no AddressSanitizer for Windows, so those tests use LLVM Clang, as in brim.
 - **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input. Its 2D renderers, OpenGL, Vulkan, cameras and the files for other systems are left out: it compiles in 1 minute instead of 6. The linker drops what is not used, so it costs nothing in a program without it.
-- **WinHTTP** and the Windows Runtime: they come with Windows, and are updated with it.
+- **WinHTTP**, Media Foundation and the Windows Runtime: they come with Windows, and are updated with it.
 - **tomlc17** for `app.toml`: termica uses it already, and it reports lines, limits its depth and checks UTF-8.
 
 ## Where things come from

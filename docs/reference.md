@@ -14,6 +14,132 @@ Runs a function as a task of its own, from the next turn on, with these argument
 
 Gives what its function returned. Raises its error if it failed, or an error if it was closed. Waits.
 
+## audio
+
+Plays sounds and music, plays what scripts make, and records.
+
+### `audio.load(path: string, options?: LoadOptions)` → `Sound`, or `nil` and an error
+
+Reads a WAV, MP3, AAC, FLAC or WMA file of at most 64 MB. It needs `fs.read` for files outside of the app. Waits.
+
+### `audio.sound(samples: Buffer, options?: SampleFormat)` → `Sound`, or `nil` and an error
+
+Makes a sound of samples from -1 to 1 in a buffer of f32, or of whole numbers in one of i16. With several channels they take turns: left, right, left, right.
+
+### `audio.stream(options?: StreamOptions)` → `Stream`, or `nil` and an error
+
+Plays samples that a script makes while they are heard. Needs `audio.play`.
+
+### `audio.record(options?: SampleFormat)` → `Recording`, or `nil` and an error
+
+Records with the microphone that is chosen in Windows. What nobody reads within 10 seconds is lost. Waits. Needs `audio.record`.
+
+### `audio.wav(samples: Buffer, options?: SampleFormat)` → `string`, or `nil` and an error
+
+Makes the content of a WAV file, which `fs.write` can save. Waits.
+
+### `audio.set_volume(volume: number)`
+
+Sets how loud all sounds of this app are together, from 0 to 1.
+
+### `Sound:play(options?: PlayOptions)` → `Voice`, or `nil` and an error
+
+Plays it once more, also while it plays already. At most 64 sounds play at once, 8 of them loaded with `stream`. It goes on when nobody keeps the voice. Needs `audio.play`.
+
+### `Sound:seconds()` → `number`
+
+Says how long it is.
+
+### `Voice:set_volume(volume: number, seconds?: number)`
+
+Changes how loud it is, from 0 to 4, slowly if `seconds` says so. 1 leaves it as it is.
+
+### `Voice:set_pan(pan: number)`
+
+Moves it from -1, left, to 1, right.
+
+### `Voice:set_speed(speed: number)`
+
+Plays it faster and higher, or slower and lower: from 0.05 to 16.
+
+### `Voice:pause()`
+
+Holds it where it is.
+
+### `Voice:resume()`
+
+Goes on after `pause`.
+
+### `Voice:stop(seconds?: number)`
+
+Ends it, slowly if `seconds` says so.
+
+### `Voice:wait()`
+
+Waits until it has ended. Waits.
+
+### `Voice:is_playing()` → `boolean`
+
+Says whether it can be heard: false when it has ended, was stopped, or pauses.
+
+### `Voice:position()` → `number?`
+
+Says how many seconds of the sound have been played, also those of earlier rounds. nil when it has ended.
+
+### `Voice:gaps()` → `integer`
+
+Says how often a stream had nothing to play, because the script was too slow.
+
+### `Stream:write(samples: Buffer)` → `true`, or `nil` and an error
+
+Adds samples, as for `audio.sound`, and waits while there is no room for them. It begins to play when it is half full. Waits.
+
+### `Stream:finish()` → `true`, or `nil` and an error
+
+Waits until all has been played, and ends. `close` ends at once. Waits.
+
+### `Stream:voice()` → `Voice`, or `nil` and an error
+
+Gives its voice, for volume, pan and speed.
+
+### `Recording:read(count: integer)` → `Buffer`, or `nil` and an error
+
+Waits for so many samples and gives them in a buffer of f32. Waits.
+
+### `Recording:lost()` → `integer`
+
+Says how many samples were lost, because nobody read them in time.
+
+### LoadOptions
+
+With `stream` it is decoded while it plays, which is right for music: a minute needs 1 MB instead of 23.
+
+- `stream?: boolean`
+
+### PlayOptions
+
+As the functions of `Voice` say. With `loop` it starts again at its end.
+
+- `volume?: number`
+- `pan?: number`
+- `speed?: number`
+- `loop?: boolean`
+
+### SampleFormat
+
+Samples for each second and channel, 48000 without it, and how many channels there are, 1 without it.
+
+- `rate?: integer`
+- `channels?: integer`
+
+### StreamOptions
+
+As in `SampleFormat`. `seconds` is how much is kept ahead, 0.25 without it: more survives longer turns, less is heard sooner.
+
+- `rate?: integer`
+- `channels?: integer`
+- `seconds?: number`
+
 ## buffer
 
 Memory outside of Lua, for pixels, samples and vertices.

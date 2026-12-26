@@ -16,7 +16,7 @@ typedef struct {
     void (*destroy)(void *state);
 } StateType;
 
-constexpr int STATES_MAX = 4;
+constexpr int STATES_MAX = 6;
 
 typedef struct App {
     const Package *package; // Its name, its files, and what it may do. The caller keeps it

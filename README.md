@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 4 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Audio and serial ports come next, then isolation for apps of others: see [PLAN.md](PLAN.md).
+**Status:** milestone 5 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, play and record sound, talk to serial ports and HID devices, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Isolation for apps of others comes next: see [PLAN.md](PLAN.md).
 
 ```lua
 local progress = ui.progress { label = "Copied" }
@@ -32,6 +32,7 @@ lunette check examples/hello                 # looks for mistakes, also misspell
 lunette run examples/hello Ada Grace
 lunette run examples/settings                # a window with settings
 lunette run examples/comets                  # a game, with the keyboard or a gamepad
+lunette run examples/synth                   # a keyboard that plays tones, or your voice
 lunette run examples/water                   # a shader
 lunette run examples/wmstack                 # talks to WMStack
 ```

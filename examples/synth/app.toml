@@ -1,0 +1,5 @@
+name = "synth"
+
+[capabilities]
+audio.play = true
+audio.record = true

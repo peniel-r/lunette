@@ -27,6 +27,176 @@ function async.start(run, ...) end
 ---@return any?
 function Task:wait() end
 
+---Plays sounds and music, plays what scripts make, and records.
+audio = {}
+
+---@class Sound
+local Sound = {}
+
+---Closes it. Closing it again does nothing.
+function Sound:close() end
+
+---@class Voice
+local Voice = {}
+
+---Closes it. Closing it again does nothing.
+function Voice:close() end
+
+---@class Stream
+local Stream = {}
+
+---Closes it. Closing it again does nothing.
+function Stream:close() end
+
+---@class Recording
+local Recording = {}
+
+---Closes it. Closing it again does nothing.
+function Recording:close() end
+
+---With `stream` it is decoded while it plays, which is right for music: a minute needs 1 MB instead of 23.
+---@class LoadOptions
+---@field stream? boolean
+
+---As the functions of `Voice` say. With `loop` it starts again at its end.
+---@class PlayOptions
+---@field volume? number
+---@field pan? number
+---@field speed? number
+---@field loop? boolean
+
+---Samples for each second and channel, 48000 without it, and how many channels there are, 1 without it.
+---@class SampleFormat
+---@field rate? integer
+---@field channels? integer
+
+---As in `SampleFormat`. `seconds` is how much is kept ahead, 0.25 without it: more survives longer turns, less is heard sooner.
+---@class StreamOptions
+---@field rate? integer
+---@field channels? integer
+---@field seconds? number
+
+---Reads a WAV, MP3, AAC, FLAC or WMA file of at most 64 MB. It needs `fs.read` for files outside of the app.
+---@async
+---@param path string
+---@param options? LoadOptions
+---@return Sound?
+---@return Error? error
+function audio.load(path, options) end
+
+---Makes a sound of samples from -1 to 1 in a buffer of f32, or of whole numbers in one of i16. With several channels they take turns: left, right, left, right.
+---@param samples Buffer
+---@param options? SampleFormat
+---@return Sound?
+---@return Error? error
+function audio.sound(samples, options) end
+
+---Plays samples that a script makes while they are heard.
+---Needs the capability `audio.play`.
+---@param options? StreamOptions
+---@return Stream?
+---@return Error? error
+function audio.stream(options) end
+
+---Records with the microphone that is chosen in Windows. What nobody reads within 10 seconds is lost.
+---@async
+---Needs the capability `audio.record`.
+---@param options? SampleFormat
+---@return Recording?
+---@return Error? error
+function audio.record(options) end
+
+---Makes the content of a WAV file, which `fs.write` can save.
+---@async
+---@param samples Buffer
+---@param options? SampleFormat
+---@return string?
+---@return Error? error
+function audio.wav(samples, options) end
+
+---Sets how loud all sounds of this app are together, from 0 to 1.
+---@param volume number
+function audio.set_volume(volume) end
+
+---Plays it once more, also while it plays already. At most 64 sounds play at once, 8 of them loaded with `stream`. It goes on when nobody keeps the voice.
+---Needs the capability `audio.play`.
+---@param options? PlayOptions
+---@return Voice?
+---@return Error? error
+function Sound:play(options) end
+
+---Says how long it is.
+---@return number
+function Sound:seconds() end
+
+---Changes how loud it is, from 0 to 4, slowly if `seconds` says so. 1 leaves it as it is.
+---@param volume number
+---@param seconds? number
+function Voice:set_volume(volume, seconds) end
+
+---Moves it from -1, left, to 1, right.
+---@param pan number
+function Voice:set_pan(pan) end
+
+---Plays it faster and higher, or slower and lower: from 0.05 to 16.
+---@param speed number
+function Voice:set_speed(speed) end
+
+---Holds it where it is.
+function Voice:pause() end
+
+---Goes on after `pause`.
+function Voice:resume() end
+
+---Ends it, slowly if `seconds` says so.
+---@param seconds? number
+function Voice:stop(seconds) end
+
+---Waits until it has ended.
+---@async
+function Voice:wait() end
+
+---Says whether it can be heard: false when it has ended, was stopped, or pauses.
+---@return boolean
+function Voice:is_playing() end
+
+---Says how many seconds of the sound have been played, also those of earlier rounds. nil when it has ended.
+---@return number?
+function Voice:position() end
+
+---Says how often a stream had nothing to play, because the script was too slow.
+---@return integer
+function Voice:gaps() end
+
+---Adds samples, as for `audio.sound`, and waits while there is no room for them. It begins to play when it is half full.
+---@async
+---@param samples Buffer
+---@return true?
+---@return Error? error
+function Stream:write(samples) end
+
+---Waits until all has been played, and ends. `close` ends at once.
+---@async
+---@return true?
+---@return Error? error
+function Stream:finish() end
+
+---Gives its voice, for volume, pan and speed.
+---@return Voice?
+---@return Error? error
+function Stream:voice() end
+
+---Waits for so many samples and gives them in a buffer of f32.
+---@async
+---@param count integer
+---@return Buffer?
+---@return Error? error
+function Recording:read(count) end
+
+---Says how many samples were lost, because nobody read them in time.
+---@return integer
+function Recording:lost() end
+
 ---Memory outside of Lua, for pixels, samples and vertices.
 buffer = {}
 
