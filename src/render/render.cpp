@@ -144,13 +144,18 @@ void renderer_destroy(Renderer *renderer) {
 
 // ---- Text
 
+// DirectWrite refuses nullptr, which is an empty text here. That is still one line high
+static const wchar_t *some(const wchar_t *text) {
+    return text != nullptr ? text : L"";
+}
+
 static bool init(Layout *layout, Renderer *r, Font font, const wchar_t *text, size_t length, float width,
                  LayoutKind kind) {
     constexpr float     ANY      = 1e6f;
     DWRITE_TEXT_METRICS metrics  = {};
     DWRITE_TRIMMING     trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
     width                        = width > 1 ? width : 1;
-    if (FAILED(r->write->CreateTextLayout(text, static_cast<UINT32>(length), r->formats[font].ptr,
+    if (FAILED(r->write->CreateTextLayout(some(text), static_cast<UINT32>(length), r->formats[font].ptr,
                                           kind == LAYOUT_WRAPPED ? width : ANY, ANY, layout->text.out())) ||
         FAILED(layout->text->SetWordWrapping(kind == LAYOUT_WRAPPED ? DWRITE_WORD_WRAPPING_WRAP
                                                                     : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
@@ -186,7 +191,7 @@ static bool init(Layout *layout, Renderer *r, const TextStyle *style, const wcha
         FAILED(r->write->CreateTextFormat(
             family, nullptr, style->is_bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style->size, L"", format.out())) ||
-        FAILED(r->write->CreateTextLayout(text, length, format.ptr, is_wrapped ? style->width : ANY, ANY,
+        FAILED(r->write->CreateTextLayout(some(text), length, format.ptr, is_wrapped ? style->width : ANY, ANY,
                                           layout->text.out())) ||
         FAILED(layout->text->SetWordWrapping(is_wrapped ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
         FAILED(layout->text->GetMetrics(&metrics)))

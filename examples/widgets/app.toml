@@ -1,0 +1,5 @@
+name = "widgets"
+
+# How busy the PC is needs no capability. Which drives there are does
+[capabilities]
+"fs.drives" = true

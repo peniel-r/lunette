@@ -405,6 +405,16 @@ static void check_apps(void) {
 
 // ---- Installed apps
 
+// Keeps others from writing what the installed app `name` consists of
+static HANDLE hold_pin(const char *name) {
+    wchar_t local[MAX_PATH], path[2 * MAX_PATH];
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) == 0) {
+        return INVALID_HANDLE_VALUE;
+    }
+    swprintf(path, 2 * MAX_PATH, L"%ls\\Lunette Apps\\%hs\\pin", local, name);
+    return CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+}
+
 static void check_store(void) {
     char name[40], app[200], main[2'000], path[900];
     snprintf(name, sizeof(name), "test-%lu", GetCurrentProcessId());
@@ -425,11 +435,16 @@ static void check_store(void) {
     ok = root_write("package/main.lua", "error('changed')"); // The copy does not care
     check(ok && store_start(name, nullptr, 0) && strcmp(read_result(), "run 2 ") == 0,
           "it is a copy, and keeps its data", read_result());
+    HANDLE pin = hold_pin(name);
+    ok         = pin != INVALID_HANDLE_VALUE && !store_install(path, true);
+    CloseHandle(pin);
+    check(ok && store_start(name, nullptr, 0) && strcmp(read_result(), "run 3 ") == 0,
+          "an update that fails leaves the app as it was", read_result());
 
     ok = command("cmd /c \"echo x>>\"%%LOCALAPPDATA%%\\Lunette Apps\\%s\\app\\parts\\a.txt\"\"", name);
     check(ok && !store_start(name, nullptr, 0), "an app whose files were changed does not start", "it does");
     ok = root_write("package/main.lua", main) && store_install(path, true);
-    check(ok && store_start(name, nullptr, 0) && strcmp(read_result(), "run 3 ") == 0,
+    check(ok && store_start(name, nullptr, 0) && strcmp(read_result(), "run 4 ") == 0,
           "installing it again repairs it, and keeps the data", read_result());
     ok = command("cmd /c \"echo x>\"%%LOCALAPPDATA%%\\Lunette Apps\\%s\\app\\added.lua\"\"", name);
     check(ok && !store_start(name, nullptr, 0), "nor does one with another file", "it does");

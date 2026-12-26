@@ -378,6 +378,11 @@ static const Script SCRIPTS[] = {
       "assert(test.box('large')[4] > 2 * test.box('small')[4], test.box('large')[4]) same(test.box('large')[3], 268)\n"
       "w:close()",
       nullptr },
+    { "a label without a text yet is as high as with one",
+      "for _, o in ipairs { {}, { size = 30 }, { align = 'right' } } do o.text = '' local a = ui.label(o) o.text = 'x' "
+      "local w = open { a, ui.label(o) }\n"
+      "same(test.box('#3')[4], test.box('x')[4]) assert(test.box('x')[4] > 10) w:close() end",
+      nullptr },
     { "a graph keeps the last values",
       "local g = ui.graph { count = 3, values = { 1, 2 }, label = 'g' } local w = open { g } same(g:value(), 2)\n"
       "for i = 1, 5 do g:push(i) end same(g:value(), 5) wait() g:set_values { 7, 8, 9, 10 } same(g:value(), 10)\n"
@@ -532,7 +537,9 @@ static const Script SCRIPTS[] = {
     { "and the question whether to replace a file",
       "local folder, name = test.program():match '^(.*)[/\\\\](.-)$' local w = open {}\n"
       "local t = async.start(function() return ui.save_file({ folder = folder, name = name }, w) end)\n"
-      "until_there_are(1) time.sleep(0.3) test.accept() until_there_are(2) t:close() until_there_are(0) w:close()",
+      "until_there_are(1)\n"
+      "for i = 1, 20 do test.accept() time.sleep(0.5) if test.dialogs() == 2 then break end end -- It may still load\n"
+      "until_there_are(2)\nt:close()\nuntil_there_are(0) w:close()",
       nullptr },
     { "a control in two places",
       "local b = ui.button { text = 'a' } ui.row { b } ui.column { ui.label { text = 'x' }, b }",

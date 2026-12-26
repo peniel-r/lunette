@@ -340,16 +340,26 @@ static bool open_package(Store *store, Package *package, const char *folder) {
     return folder != nullptr && package_open(package, &store->arena, folder, MODULES, MODULE_COUNT, &store->error);
 }
 
-static bool replace(Store *store, const char *name, const Contents *contents) {
+// `pin` is that of the files until now. If something fails, they stay
+static bool replace(Store *store, const char *name, const Contents *contents, const char *pin) {
     const wchar_t *app = place_of(store, name, L"app"), *new = place_of(store, name, L"new"),
                   *old = place_of(store, name, L"old");
     if (app == nullptr || new == nullptr || old == nullptr) {
         return false;
     }
-    if (exists(app) && !MoveFileExW(app, old, 0)) {
+    bool is_update = exists(app);
+    if (is_update && !MoveFileExW(app, old, 0)) {
         return fail_os(store, "replace");
     }
     if (!write_pin(store, name, contents->hash) || !(MoveFileExW(new, app, 0) || fail_os(store, "replace"))) {
+        Error error = store->error;
+        if (is_update) {
+            MoveFileExW(old, app, 0);
+            if (pin[0] != 0) {
+                write_pin(store, name, pin);
+            }
+        }
+        store->error = error;
         return false;
     }
     remove_tree(store, old); // If this fails, the next time does it
@@ -392,7 +402,7 @@ static bool install(Store *store, const char *folder, bool is_agreed) {
     print_package(&copy, has_old ? &old : nullptr, &contents);
     if (!ask(is_update ? "Replace the app that is installed with this name? Its data stays." : "Install it?",
              is_agreed) ||
-        !replace(store, name, &contents)) {
+        !replace(store, name, &contents, pin)) {
         bool is_error = store->error.code != nullptr;
         remove_tree(store, new);
         if (!is_update) {

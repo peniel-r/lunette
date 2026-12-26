@@ -82,6 +82,14 @@ Done when an app that is not trusted cannot open a file it was not granted. `tes
 
 Ideas: an entry in the Start menu, limits for memory and CPU, less privileged containers, signatures.
 
+## Widgets on the desktop
+
+- [x] Windows without a frame, transparent, on the desktop or above all others, see [DESIGN.md](DESIGN.md#windows-and-forms)
+- [x] Graphs and rings, how busy the PC is, drives, the local date
+- [x] `examples/widgets`
+
+Ideas: an icon in the notification area, starting with Windows, temperatures and the load of the graphics card, what a player plays, pictures in forms.
+
 ## 7 Version 1.0
 
 - [ ] Names no longer change, with a test that guards them

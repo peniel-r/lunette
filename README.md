@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 6 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, play and record sound, talk to serial ports and HID devices, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Apps of others run in a container of Windows, which keeps them from everything that you did not allow: see [DESIGN.md](DESIGN.md#isolation). What comes next is in [PLAN.md](PLAN.md).
+**Status:** milestone 6 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, play and record sound, talk to serial ports and HID devices, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications. Windows can also lie on the desktop as widgets: see [docs/reference.md](docs/reference.md). Apps of others run in a container of Windows, which keeps them from everything that you did not allow: see [DESIGN.md](DESIGN.md#isolation). What comes next is in [PLAN.md](PLAN.md).
 
 ```lua
 local progress = ui.progress { label = "Copied" }
@@ -36,6 +36,7 @@ lunette run examples/settings                # a window with settings
 lunette run examples/comets                  # a game, with the keyboard or a gamepad
 lunette run examples/synth                   # a keyboard that plays tones, or your voice
 lunette run examples/water                   # a shader
+lunette run examples/widgets                 # a clock and gauges on the desktop, as Rainmeter has them
 lunette run examples/wmstack                 # talks to WMStack
 ```
 

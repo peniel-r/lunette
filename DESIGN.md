@@ -249,6 +249,7 @@ What it does not cover:
 - Programs that an app may start run outside, as the user.
 - The clipboard, which text fields need. Scripts still need the capability, but code that broke out would not.
 - Reading what all apps of the Microsoft Store can read, such as `C:\Windows` and installed programs.
+- Windows that look like those of others, or cover them. An app can be above all others and without a frame.
 - Memory and CPU have no limit of their own. There are no signatures: you decide whether you trust the place an app comes from.
 
 Measured: the start takes about 60 ms longer (window after 174 ms), a call that does not wait takes 45 µs instead of 1 µs, and reading a file of 16 MB 22 ms instead of 8 ms. Drawing, controls and sound are as fast as before, because they stay inside. Not tested: a microphone, gamepads and input methods in the container.
@@ -285,10 +286,17 @@ Not tested: a device at a real serial port, and reports of a real controller. Th
 - **Menus and dialogs are those of Windows**, which know the keyboard, screen readers and several monitors. Menus become dark with a function that Windows does not document; without it they are light. Its dialogs for questions are always light.
 - **Dialogs run on a thread of their own**, as the loop that Windows runs in them would hold up the tasks. Closing the task closes the dialog, also while Windows is still loading it.
 - **A file that the user has chosen may be used without a capability**, to read and to write, until the app ends. What counts is where its path led at that moment: if a folder on the way is replaced by a link later, it is refused.
-- **Colors come from Windows**: light or dark, the accent color, and all of them in a contrast theme. An app cannot choose its own, so every app can be read by everyone. Scaling and the size of text also follow Windows, for each monitor.
+- **Colors come from Windows**: light or dark, the accent color, and all of them in a contrast theme. An app can choose the color of a label, of what shows a value, and of the background, and a contrast theme takes no notice of that. So every app can be read by everyone. Scaling and the size of text also follow Windows, for each monitor.
 - **Setting something from a script posts no event.** Otherwise two controls that follow each other would never stop.
 - **Passwords** are not given to the clipboard, to screen readers or to input methods. Steps by words are off, since they tell about the words.
 - **Lost devices**, for example after a new driver: the renderer and all that depends on it are created again.
+
+**On the desktop.** `examples/widgets` shows what Rainmeter does, with four windows in one process.
+
+- A window without a frame is moved by the loop that Windows has for titles, so that it behaves as any other.
+- What is behind a window shows through, because DirectComposition puts it together with the others. A canvas is opaque: gauges are controls (`graph`, `ring`, `progress`), and no driver of a graphics card is loaded for them.
+- One on the desktop goes back behind all others whenever Windows wants to bring it to the front. To show the desktop, Windows puts that in front of everything but the windows that are always on top. Nothing announces it, so we look after each change of the foreground, and such a window is on top until another program comes. To belong to the window of the desktop would be easier, but then an app that hangs would hold up the desktop, and a container may not.
+- How busy the PC is, `system.meter`, needs no capability: any program can ask Windows for it, also in a container. The sizes of drives are refused there, so `fs.drives` has a capability and works in the broker.
 
 Not possible yet: letters with Alt in menus, several selected rows, sorting by a click on a title, reading the text of an editor word by word with a screen reader, and seeing the composition of an input method in our own style.
 
@@ -301,6 +309,7 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 | App with a form, no canvas: private memory | 12 MB | 8 to 10 MB |
 | Idle, no timers | 0.2% of one core | 0.0%; 0.6% while a caret blinks |
 | Start until the first form is visible | 250 ms | 86 to 116 ms |
+| Four widgets, drawn once a second: private memory, CPU | 12 MB, 1% of one core | 8 MB, 0.7% (in a container 10 MB for both processes, 0.3%) |
 | Handling a call from Lua, without the work itself | 0.1 µs | 0.06 to 0.08 µs |
 | CPU for a frame with 1,000 shapes, from Lua to the GPU | 2 ms | 1.0 ms, 1.4 ms for 1 of 100 frames (`zig build bench`) |
 | Frames of `examples/comets` that are late | 1% | 0 of 1,162 |
