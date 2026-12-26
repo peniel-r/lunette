@@ -1261,11 +1261,12 @@ static const Function FUNCTIONS[] = {
     { "ask", ui_ask, "question: Question, window?: Window", "later integer? | error", nullptr,
       "Shows a dialog and gives the number of the button, or `nil` if it was closed. It blocks the window." },
     { "open_files", ui_open_files, "options?: FileOptions, window?: Window", "later string[] | error", nullptr,
-      "Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`." },
+      "Lets the user choose files. Gives their paths, or an empty list. The app may read and write them until it ends, "
+      "without a capability." },
     { "save_file", ui_save_file, "options?: FileOptions, window?: Window", "later string? | error", nullptr,
-      "Lets the user choose where to save. Writes nothing; `fs.write` is needed for that." },
+      "Lets the user choose where to save. Writes nothing itself: `fs.write` may do so then, without a capability." },
     { "choose_folder", ui_choose_folder, "options?: FileOptions, window?: Window", "later string? | error", nullptr,
-      "Lets the user choose a folder." },
+      "Lets the user choose a folder. The app may read and write what is in it until it ends, without a capability." },
 };
 
 const Module UI_MODULE = {

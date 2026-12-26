@@ -12,5 +12,5 @@ Rules for anyone changing this repository, human or AI. Read [DESIGN.md](DESIGN.
 - `spikes/` holds prototypes that answer one question each. Record the answer in DESIGN.md. Nothing in `src/` may use them.
 - New dependencies need a reason in DESIGN.md and an entry in THIRD_PARTY_NOTICES.md.
 - Format with `clang-format -i`. Warnings are errors; never disable one to make something pass.
-- After changing the description of a function, run `zig build docs`. A new `.c` or `.h` file also goes into the lists in `build.zig`. Then run `zig build test`, `zig build test -Doptimize=debug` and `zig build test-asan`. After a change of what a canvas draws, `zig build bench`.
+- After changing the description of a function, run `zig build docs`, and look whether `docs/guide.md` is still right. Its code is checked by `tests/docs_test.c`. A new `.c` or `.h` file also goes into the lists in `build.zig`. Then run `zig build test`, `zig build test -Doptimize=debug` and `zig build test-asan`. After a change of what a canvas draws, `zig build bench`.
 - Report what you didn't test.

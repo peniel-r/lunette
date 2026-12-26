@@ -52,7 +52,7 @@ Arenas reserve address space and commit it as they grow, so pointers stay valid.
 
 **Threads.** Lua, windows and drawing belong to the main thread. What waits runs on a worker, which posts its result; the scheduler then resumes the task. Workers never touch Lua. See [Tasks](#tasks). The audio thread never waits for anyone, see [Sound](#sound).
 
-**Descriptors.** A module lists its functions in a table: name, function, parameters, result, capability, one sentence. The table produces the checks at run time, `docs/reference.md`, and `docs/types.lua` for editors. There is no second place to forget: `zig build docs` writes both files, and the tests fail when they are out of date.
+**Descriptors.** A module lists its functions in a table: name, function, parameters, result, capability, one sentence. The table produces the checks at run time, `docs/reference.md`, and `docs/types.lua` for editors. There is no second place to forget: `zig build docs` writes both files, and the tests fail when they are out of date. `docs/guide.md` is written by hand. `tests/docs_test.c` checks its code as `lunette check` does, and that every function it names exists.
 
 ```c
 static const Function FUNCTIONS[] = {
@@ -110,6 +110,7 @@ Who grants something should know what it covers. So these rules are strict, and 
 
 **Web**, with WinHTTP of Windows, so there is no other library to keep up to date.
 - An entry without `http://` allows only encrypted connections.
+- Answers may be packed with gzip, but not with deflate: servers send it with the header of zlib, and WinHTTP fails then.
 - Redirects are followed here and not by WinHTTP, because every host has to be listed. Headers other than `Accept`, `Accept-Language` and `User-Agent` do not travel to another origin, and nothing goes from https to http.
 - There are no cookies, and the name and password of the Windows user are never sent.
 - A host is granted by its name. What address the name leads to is not checked, so an owner of a listed host can point it at this PC.

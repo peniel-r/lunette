@@ -1,5 +1,7 @@
 #include "kernel/reference.h"
 
+#include <string.h>
+
 static void write_text(FILE *file, Text text) {
     fwrite(text.data, 1, text.length, file);
 }
@@ -85,6 +87,57 @@ static bool write_module(FILE *file, const Module *module, Records *records, Err
     return write_records(file, module, records, error);
 }
 
+// The first sentence is enough to find a module
+static void write_contents(FILE *file, const Module *const *modules, size_t count) {
+    fputs("\n- [Capabilities](#capabilities)\n", file);
+    for (size_t i = 0; i < count; i++) {
+        const char *help = modules[i]->help, *end = strstr(help, ". ");
+        fprintf(file, "- [`%s`](#%s): %.*s\n", modules[i]->name, modules[i]->name,
+                (int)(end != nullptr ? end + 1 - help : (ptrdiff_t)strlen(help)), help);
+    }
+}
+
+static bool is_first(const Module *module, size_t index) {
+    for (size_t i = 0; i < index; i++) {
+        const char *capability = module->functions[i].capability;
+        if (capability != nullptr && strcmp(capability, module->functions[index].capability) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void write_capabilities(FILE *file, const Module *const *modules, size_t count) {
+    fputs("\n## Capabilities\n\nWhat app.toml can list below `[capabilities]`. Everything else needs none.\n\n"
+          "| Capability | Value | For |\n| --- | --- | --- |\n",
+          file);
+    for (size_t i = 0; i < count; i++) {
+        const Module *module = modules[i];
+        for (const Scope *scope = module->scopes; scope != nullptr && scope->name != nullptr; scope++) {
+            fprintf(file, "| `%s` | a list of %s, or `true` for all | see [`%s`](#%s) |\n", scope->name, scope->help,
+                    module->name, module->name);
+        }
+        for (size_t j = 0; j < module->function_count; j++) {
+            const char *capability = module->functions[j].capability;
+            if (capability == nullptr || !is_first(module, j)) {
+                continue;
+            }
+            fprintf(file, "| `%s` | `true` | ", capability);
+            const char *separator = "";
+            for (size_t k = j; k < module->function_count; k++) {
+                const Function *function = &module->functions[k];
+                if (function->capability != nullptr && strcmp(function->capability, capability) == 0) {
+                    bool is_method = strchr(function->name, ':') != nullptr;
+                    fprintf(file, "%s`%s%s%s`", separator, is_method ? "" : module->name, is_method ? "" : ".",
+                            function->name);
+                    separator = ", ";
+                }
+            }
+            fputs(" |\n", file);
+        }
+    }
+}
+
 typedef bool (*WriteModule)(FILE *file, const Module *module, Records *records, Error *error);
 
 static bool write_all(FILE *file, const Module *const *modules, size_t count, WriteModule write, Error *error) {
@@ -99,10 +152,18 @@ static bool write_all(FILE *file, const Module *const *modules, size_t count, Wr
 }
 
 bool reference_write_markdown(FILE *file, const Module *const *modules, size_t count, Error *error) {
-    fputs("# Reference\n\nWritten by `lunette doc reference`. Every object also has `close()` and works with "
-          "`<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in "
-          "`table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it.\n",
+    fputs("# Reference\n\nEvery function that apps can use. [guide.md](guide.md) explains how they work together, and "
+          "what there is of Lua itself. Written by `lunette doc reference`.\n\n"
+          "- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys.\n"
+          "- **Or `nil` and an error**: the error is a table with `code`, `message`, `op` and `os`. See "
+          "[Errors](guide.md#errors).\n"
+          "- **Waits**: other tasks run meanwhile. Works only inside of a task: not in `table.sort`, `string.gsub`, a "
+          "finalizer, or a file while `require` runs it. See [Tasks](guide.md#tasks).\n"
+          "- **Needs**: a capability that app.toml has to list.\n"
+          "- Every object also has `close()` and works with `<close>`.\n",
           file);
+    write_contents(file, modules, count);
+    write_capabilities(file, modules, count);
     return write_all(file, modules, count, write_module, error);
 }
 

@@ -233,7 +233,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -281,7 +281,7 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    for ([_][2][]const u8{ .{ "comets", "1 file is" }, .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));

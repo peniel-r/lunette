@@ -90,6 +90,11 @@ Ideas: an entry in the Start menu, limits for memory and CPU, less privileged co
 
 Ideas: an icon in the notification area, starting with Windows, temperatures and the load of the graphics card, what a player plays, pictures in forms.
 
+## Examples and guide
+
+- [x] `docs/guide.md`, whose code the tests check, and a reference with contents and a table of capabilities
+- [x] `examples/notes`, `processes`, `weather`, `pc`, `focus`, `pixels` and `beats`
+
 ## 7 Version 1.0
 
 - [ ] Names no longer change, with a test that guards them

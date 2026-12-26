@@ -1553,7 +1553,7 @@ function Control:add(control) end
 ---@return Error? error
 function ui.ask(question, window) end
 
----Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`.
+---Lets the user choose files. Gives their paths, or an empty list. The app may read and write them until it ends, without a capability.
 ---@async
 ---@param options? FileOptions
 ---@param window? Window
@@ -1561,7 +1561,7 @@ function ui.ask(question, window) end
 ---@return Error? error
 function ui.open_files(options, window) end
 
----Lets the user choose where to save. Writes nothing; `fs.write` is needed for that.
+---Lets the user choose where to save. Writes nothing itself: `fs.write` may do so then, without a capability.
 ---@async
 ---@param options? FileOptions
 ---@param window? Window
@@ -1569,7 +1569,7 @@ function ui.open_files(options, window) end
 ---@return Error? error
 function ui.save_file(options, window) end
 
----Lets the user choose a folder.
+---Lets the user choose a folder. The app may read and write what is in it until it ends, without a capability.
 ---@async
 ---@param options? FileOptions
 ---@param window? Window

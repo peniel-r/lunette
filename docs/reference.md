@@ -1,6 +1,59 @@
 # Reference
 
-Written by `lunette doc reference`. Every object also has `close()` and works with `<close>`. A function that waits lets other tasks run meanwhile, and works only inside of a task: not in `table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it.
+Every function that apps can use. [guide.md](guide.md) explains how they work together, and what there is of Lua itself. Written by `lunette doc reference`.
+
+- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys.
+- **Or `nil` and an error**: the error is a table with `code`, `message`, `op` and `os`. See [Errors](guide.md#errors).
+- **Waits**: other tasks run meanwhile. Works only inside of a task: not in `table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it. See [Tasks](guide.md#tasks).
+- **Needs**: a capability that app.toml has to list.
+- Every object also has `close()` and works with `<close>`.
+
+- [Capabilities](#capabilities)
+- [`async`](#async): Tasks, which take turns.
+- [`audio`](#audio): Plays sounds and music, plays what scripts make, and records.
+- [`buffer`](#buffer): Memory outside of Lua, for pixels, samples and vertices.
+- [`clipboard`](#clipboard): What the user has copied.
+- [`fs`](#fs): Files and folders.
+- [`gamepad`](#gamepad): Gamepads.
+- [`gpu`](#gpu): Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`.
+- [`hid`](#hid): Talks to HID devices, such as controllers, buttons, displays and sensors.
+- [`json`](#json): The text format of web services and of many programs.
+- [`log`](#log): Messages for the developer, on standard error.
+- [`net`](#net): The web.
+- [`notification`](#notification): Messages that appear in the corner of the screen and stay in the notification center.
+- [`pipe`](#pipe): Talks to other programs on this PC, such as WMStack, brim and termica.
+- [`power`](#power): Battery, sleep and shutting down.
+- [`process`](#process): Other programs.
+- [`serial`](#serial): Talks to devices at serial ports, also those that come with USB or Bluetooth.
+- [`system`](#system): The PC and how it is set up.
+- [`time`](#time): Waiting and measuring.
+- [`ui`](#ui): Windows with controls.
+
+## Capabilities
+
+What app.toml can list below `[capabilities]`. Everything else needs none.
+
+| Capability | Value | For |
+| --- | --- | --- |
+| `audio.play` | `true` | `audio.stream`, `Sound:play` |
+| `audio.record` | `true` | `audio.record` |
+| `clipboard.read` | `true` | `clipboard.read` |
+| `clipboard.write` | `true` | `clipboard.write` |
+| `fs.read` | a list of folders whose files the app may read, or `true` for all | see [`fs`](#fs) |
+| `fs.write` | a list of folders whose files the app may write, move and delete, or `true` for all | see [`fs`](#fs) |
+| `fs.drives` | `true` | `fs.drives` |
+| `gpu.shaders` | `true` | `gpu.load_shader` |
+| `hid.open` | a list of ids of devices, such as `046d:c52b`, or `true` for all | see [`hid`](#hid) |
+| `net.http` | a list of hosts, such as `api.example.com`, `*.example.com` for all below it, `example.com:8443`, or `http://localhost:8080` for one without encryption, or `true` for all | see [`net`](#net) |
+| `notification.show` | `true` | `notification.show` |
+| `pipe.connect` | a list of names of pipes, such as `wmstack`, or `termica-*` for all that begin like this, or `true` for all | see [`pipe`](#pipe) |
+| `power.keep_awake` | `true` | `power.keep_awake` |
+| `power.control` | `true` | `power.lock`, `power.sleep`, `power.sign_out`, `power.restart`, `power.shut_down` |
+| `process.run` | a list of programs, by a name such as `git` that is found in the folders of PATH, or by a full path, or `true` for all | see [`process`](#process) |
+| `process.open` | `true` | `process.open` |
+| `process.list` | `true` | `process.list` |
+| `process.stop` | `true` | `process.stop` |
+| `serial.open` | a list of names of ports, such as `COM3`, or `true` for all | see [`serial`](#serial) |
 
 ## async
 
@@ -984,15 +1037,15 @@ Shows a dialog and gives the number of the button, or `nil` if it was closed. It
 
 ### `ui.open_files(options?: FileOptions, window?: Window)` → `string[]`, or `nil` and an error
 
-Lets the user choose files. Gives their paths, or an empty list. Reading them still needs `fs.read`. Waits.
+Lets the user choose files. Gives their paths, or an empty list. The app may read and write them until it ends, without a capability. Waits.
 
 ### `ui.save_file(options?: FileOptions, window?: Window)` → `string?`, or `nil` and an error
 
-Lets the user choose where to save. Writes nothing; `fs.write` is needed for that. Waits.
+Lets the user choose where to save. Writes nothing itself: `fs.write` may do so then, without a capability. Waits.
 
 ### `ui.choose_folder(options?: FileOptions, window?: Window)` → `string?`, or `nil` and an error
 
-Lets the user choose a folder. Waits.
+Lets the user choose a folder. The app may read and write what is in it until it ends, without a capability. Waits.
 
 ### WindowOptions
 
