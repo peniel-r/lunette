@@ -11,6 +11,7 @@ constexpr float LEAST_WIDTH  = 40; // In a row that is too narrow
 constexpr float FIELD_WIDTH  = 160;
 constexpr float LIST_WIDTH   = 200;
 constexpr float LIST_HEIGHT  = 160;
+constexpr float CANVAS_WIDTH = 240, CANVAS_HEIGHT = 160;
 constexpr float SCROLL_BAR   = 14;
 constexpr float THUMB_LEAST  = 24;
 constexpr float EDIT_INSET   = 10;
@@ -122,6 +123,8 @@ static float find_natural_width(Control *control) {
             return most(LIST_WIDTH, has_title(control) ? text_width(control) : 0);
         case CONTROL_TABS:
             return width_of_tabs(control);
+        case CONTROL_CANVAS:
+            return CANVAS_WIDTH;
     }
     return 0;
 }
@@ -232,6 +235,8 @@ float control_height(Control *control, float width) {
             break;
         case CONTROL_TABS:
             return height_of_tabs(control, width);
+        case CONTROL_CANVAS:
+            return CANVAS_HEIGHT;
     }
     return height + title_height(control);
 }
@@ -262,7 +267,8 @@ static void place_column(Control *column, Box inside) {
 
 static bool stretches(const Control *control) {
     return control->height == 0 &&
-           (control->kind <= CONTROL_ROW || (control->kind >= CONTROL_EDITOR && control->kind <= CONTROL_TABS));
+           (control->kind <= CONTROL_ROW || (control->kind >= CONTROL_EDITOR && control->kind <= CONTROL_TABS) ||
+            control->kind == CONTROL_CANVAS);
 }
 
 // Those that are lower than the row stand in its middle, or at its end next to controls with a text above them

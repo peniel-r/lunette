@@ -9,8 +9,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kernel/handle.h"
+
 typedef struct App  App;
 typedef struct Draw Draw;
+
+// What scripts draw with: a Draw for the time of one frame. Its functions are in modules/gpu.c
+extern const ObjectType PAINTER_TYPE;
 
 constexpr int DRAW_DEPTH_MAX  = 64;
 constexpr int DRAW_VERTEX_MAX = 1'000'000; // In one frame

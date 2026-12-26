@@ -1,7 +1,8 @@
+#include "base/color.h"
 #include "base/wide.h"
 #include "modules/dialog.h"
 #include "modules/modules.h"
-#include "ui/ui.h"
+#include "ui/canvas.h"
 
 #include <math.h>
 
@@ -425,6 +426,27 @@ static CallStatus ui_table(Call *call) {
     return finish(call, table, true);
 }
 
+static CallStatus ui_canvas(Call *call) {
+    enum { LABEL, BACKGROUND, ANIMATED, ON_FRAME, OWN };
+    static const Value NOTHING[OWN + MENU + 1] = {};
+    const Value       *fields  = call->arguments[0].kind == VALUE_RECORD ? call->arguments[0].list.items : NOTHING;
+    Control           *control = begin(call, CONTROL_CANVAS, fields + OWN);
+    if (control == nullptr) {
+        return CALL_MISUSE;
+    }
+    if (!canvas_create(control)) {
+        return finish(call, control, false);
+    }
+    CanvasView *view     = control->canvas;
+    view->on_frame       = callback_of(&fields[ON_FRAME]);
+    view->is_animated    = fields[ANIMATED].kind != VALUE_BOOLEAN || fields[ANIMATED].boolean;
+    view->has_background = fields[BACKGROUND].kind == VALUE_TEXT;
+    if (view->has_background && !color_read(fields[BACKGROUND].text, &view->background)) {
+        return refuse(control, call_misuse(call, "%s", COLOR_REASON));
+    }
+    return finish(call, control, set_text(control, &control->text, &fields[LABEL]));
+}
+
 // ---- What scripts do with a control
 
 static const char *const KIND_NAMES[] = {
@@ -433,7 +455,7 @@ static const char *const KIND_NAMES[] = {
     [CONTROL_CHECK] = "check",       [CONTROL_CHOICE] = "choice", [CONTROL_SLIDER] = "slider",
     [CONTROL_PROGRESS] = "progress", [CONTROL_INPUT] = "input",   [CONTROL_EDITOR] = "editor",
     [CONTROL_LIST] = "list",         [CONTROL_TABLE] = "table",   [CONTROL_TABS] = "tabs",
-    [CONTROL_MENU] = "menu",
+    [CONTROL_MENU] = "menu",         [CONTROL_CANVAS] = "canvas",
 };
 
 static Control *self(const Call *call) {
@@ -597,6 +619,30 @@ static CallStatus control_set_rows(Call *call) {
     return CALL_OK;
 }
 
+static CallStatus control_on_frame(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "frames");
+    }
+    canvas_on_frame(self(call), call->arguments[1].callback);
+    return CALL_OK;
+}
+
+static CallStatus control_set_animated(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "frames");
+    }
+    canvas_set_animated(self(call), call->arguments[1].boolean);
+    return CALL_OK;
+}
+
+static CallStatus control_redraw(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "frames");
+    }
+    canvas_redraw(self(call));
+    return CALL_OK;
+}
+
 static CallStatus control_set_disabled(Call *call) {
     self(call)->is_disabled = call->arguments[1].boolean;
     control_changed(self(call), false);
@@ -612,7 +658,7 @@ static CallStatus control_set_hidden(Call *call) {
 static CallStatus control_focus(Call *call) {
     Control *control = self(call);
     Window  *window  = control_window(control);
-    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS) {
+    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS || control->kind == CONTROL_CANVAS) {
         return call_misuse(call, "a %s cannot be used with the keyboard", KIND_NAMES[control->kind]);
     }
     if (window != nullptr) {
@@ -764,6 +810,10 @@ static const RecordType RECORDS[] = {
     { "Page", "title: string, controls: Control[]", "One of the tabs." },
     { "TabsOptions", "pages: Page[], selected?: integer, on_change?: function, " COMMON,
       "`on_change` gets the number of the page, from 1." },
+    { "CanvasOptions", "label?: string, background?: string, animated?: boolean, on_frame?: function, " COMMON,
+      "`on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most "
+      "0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells "
+      "blind users what can be seen. 240 by 160 if nothing else is said." },
     { "Question", DIALOG_QUESTION,
       "`icon` is \"none\", \"info\", \"warning\" or \"error\". Without `buttons` there is OK." },
     { "FileType", DIALOG_FILE_TYPE, "Such as `{ name = \"Pictures\", patterns = { \"*.png\", \"*.jpg\" } }`." },
@@ -800,6 +850,9 @@ static const Function FUNCTIONS[] = {
       "Items below each other, of which one can be selected." },
     { "table", ui_table, "options: TableOptions", "Control", nullptr,
       "Rows with columns, of which one can be selected." },
+    { "canvas", ui_canvas, "options?: CanvasOptions", "Control", nullptr,
+      "An area that a function draws with the GPU, up to once for each refresh of the screen. The first one loads the "
+      "driver, which takes about 100 MB." },
 
     { "Control:text", control_text, "", "string", nullptr,
       "Gives what the user has written, or the text or label of any other control." },
@@ -817,6 +870,11 @@ static const Function FUNCTIONS[] = {
     { "Control:set_items", control_set_items, "items: string[]", "", nullptr,
       "Replaces the items of a choice or list." },
     { "Control:set_rows", control_set_rows, "rows: string[][]", "", nullptr, "Replaces the rows of a table." },
+    { "Control:on_frame", control_on_frame, "run: function", "", nullptr,
+      "Lets another function draw a canvas. One that fails is not called again until `redraw` or this." },
+    { "Control:set_animated", control_set_animated, "on: boolean", "", nullptr,
+      "Whether a canvas is drawn again and again." },
+    { "Control:redraw", control_redraw, "", "", nullptr, "Draws a canvas again soon." },
     { "Control:set_disabled", control_set_disabled, "disabled: boolean", "", nullptr,
       "Whether the user can use it. For a group, this is about all in it." },
     { "Control:set_hidden", control_set_hidden, "hidden: boolean", "", nullptr,

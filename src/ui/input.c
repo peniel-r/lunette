@@ -37,7 +37,8 @@ static void post_text(Control *control, Callback callback) {
 // ---- What controls do
 
 bool control_takes_focus(const Control *control) {
-    return control->kind >= CONTROL_BUTTON && control->kind != CONTROL_PROGRESS && control_is_enabled(control);
+    return control->kind >= CONTROL_BUTTON && control->kind != CONTROL_PROGRESS && control->kind != CONTROL_CANVAS &&
+           control_is_enabled(control);
 }
 
 static bool is_edit(const Control *control) {

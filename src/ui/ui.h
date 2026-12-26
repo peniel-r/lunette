@@ -14,9 +14,10 @@
 #include <stdlib.h>
 #include <windows.h>
 
-typedef struct Control Control;
-typedef struct Window  Window;
-typedef struct Menu    Menu;
+typedef struct Control    Control;
+typedef struct CanvasView CanvasView; // See canvas.h
+typedef struct Window     Window;
+typedef struct Menu       Menu;
 
 // Many texts in one block
 typedef struct {
@@ -37,14 +38,20 @@ typedef struct {
 
 // Everything about windows that an app has
 typedef struct {
-    App      *app;
-    Renderer *renderer; // Created with the first window
-    Style     style;
-    float     line;       // The height of a line of text
-    float     text_scale; // As set in Windows for accessibility
-    int       last_id;
-    bool      has_com; // Screen readers need it on this thread
-    Window   *first;
+    App           *app;
+    Renderer      *renderer; // Created with the first window
+    Style          style;
+    float          line;       // The height of a line of text
+    float          text_scale; // As set in Windows for accessibility
+    int            last_id;
+    bool           has_com; // Screen readers need it on this thread
+    Window        *first;
+    CanvasView    *canvases;
+    struct Gpu    *gpu;   // Created with the first frame of a canvas. It stays until the app ends
+    struct Clock  *clock; // As well
+    HWND           clock_target;
+    int            gpu_losses;
+    struct Driver *driver; // While it loads
 } Ui;
 
 typedef enum {
@@ -64,6 +71,7 @@ typedef enum {
     CONTROL_TABLE,
     CONTROL_TABS, // Has a column for each page
     CONTROL_MENU, // In the bar at the top of a window
+    CONTROL_CANVAS,
 } ControlKind;
 
 typedef enum { LABEL_PLAIN, LABEL_DIM, LABEL_STRONG, LABEL_TITLE } LabelStyle;
@@ -82,23 +90,24 @@ struct Control {
     Control    *parent, *first, *last, *next, *previous;
 
     // As the app wants it
-    WideText   text, hint;    // A label, or what stands above a control. Then what an empty input shows
-    float      width, height; // 0: as large as it needs to be
-    float      gap, padding;  // Of groups
-    bool       grows, is_disabled, is_hidden;
-    bool       scrolls;               // Of a column
-    bool       is_default, is_cancel; // Of a button: Enter and Escape
-    bool       is_password;           // Of an input
-    LabelStyle label_style;
-    Callback   on_change, on_use;        // on_use: a click, Enter or a double click
-    bool       is_on;                    // Of a switch or a check box
-    double     value, least, most, step; // Of a slider or a progress bar
-    size_t     selected;                 // Starts at 1. 0: none
-    Strings    items;                    // Of a choice, a list or tabs. Of a table all cells, row by row
-    Strings    titles;                   // Of the columns of a table
-    Column    *columns;
-    Edit       edit;
-    Menu      *menu; // Of the right button of the mouse, or that opens from the bar
+    WideText    text, hint;    // A label, or what stands above a control. Then what an empty input shows
+    float       width, height; // 0: as large as it needs to be
+    float       gap, padding;  // Of groups
+    bool        grows, is_disabled, is_hidden;
+    bool        scrolls;               // Of a column
+    bool        is_default, is_cancel; // Of a button: Enter and Escape
+    bool        is_password;           // Of an input
+    LabelStyle  label_style;
+    Callback    on_change, on_use;        // on_use: a click, Enter or a double click
+    bool        is_on;                    // Of a switch or a check box
+    double      value, least, most, step; // Of a slider or a progress bar
+    size_t      selected;                 // Starts at 1. 0: none
+    Strings     items;                    // Of a choice, a list or tabs. Of a table all cells, row by row
+    Strings     titles;                   // Of the columns of a table
+    Column     *columns;
+    Edit        edit;
+    CanvasView *canvas;
+    Menu       *menu; // Of the right button of the mouse, or that opens from the bar
 
     // Where it is, set by layout.c
     Box     box;
@@ -263,7 +272,7 @@ bool    ui_prepare(Ui *ui, Error *error); // Needed before any text can be measu
 void    window_redraw(Window *window, bool needs_layout);
 void    window_update(Window *window); // Lays it out now if that is needed
 void    window_set_title(Window *window, Text title);
-void    window_forget(Window *window, const Control *control); // It has left the window
+void    window_forget(Window *window, Control *control); // It has left the window
 POINT   window_to_screen(const Window *window, float x, float y);
 bool    window_is_typing(const Window *window, const Control *control); // It has the focus
 void    window_caret_moved(Window *window); // Shows it, and tells input methods and magnifiers where it is

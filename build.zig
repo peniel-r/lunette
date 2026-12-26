@@ -35,9 +35,12 @@ const lunette_sources: []const []const u8 = &.{
     "src/bind/require.c",
     "src/bind/scheduler.c",
     "src/gpu/draw.c",
+    "src/gpu/driver.c",
     "src/gpu/gpu.c",
     "src/gpu/polygon.c",
     "src/ui/accessible.c",
+    "src/ui/canvas.c",
+    "src/ui/clock.c",
     "src/ui/control.c",
     "src/ui/draw.c",
     "src/ui/edit.c",
@@ -50,6 +53,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/clipboard.c",
     "src/modules/dialog.c",
     "src/modules/fs.c",
+    "src/modules/gpu.c",
     "src/modules/log.c",
     "src/modules/net.c",
     "src/modules/notification.c",
@@ -64,6 +68,7 @@ const lunette_sources: []const []const u8 = &.{
 };
 const lunette_headers: []const []const u8 = &.{
     "src/base/arena.h",
+    "src/base/color.h",
     "src/base/error.h",
     "src/base/log.h",
     "src/base/text.h",
@@ -85,12 +90,15 @@ const lunette_headers: []const []const u8 = &.{
     "src/bind/require.h",
     "src/bind/scheduler.h",
     "src/gpu/draw.h",
+    "src/gpu/driver.h",
     "src/gpu/gpu.h",
     "src/gpu/polygon.h",
     "src/gpu/shaders/canvas_pixel.dxil",
     "src/gpu/shaders/canvas_vertex.dxil",
     "src/render/render.h",
     "src/ui/accessible.h",
+    "src/ui/canvas.h",
+    "src/ui/clock.h",
     "src/ui/edit.h",
     "src/ui/ui.h",
     "src/modules/dialog.h",
@@ -99,6 +107,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/run.h",
     "tests/script_test.h",
     "tests/test.h",
+    "tests/window_test.h",
 };
 
 // The Windows Runtime, which has another name in the libraries of the Windows SDK
@@ -178,7 +187,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "draw", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "canvas", "draw", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));

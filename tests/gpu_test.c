@@ -210,7 +210,7 @@ int main(void) {
         check(false, "an app", "no memory");
         return test_end();
     }
-    Gpu  *gpu  = gpu_create(&app, &error);
+    Gpu  *gpu  = gpu_create(&error);
     Draw *draw = draw_create(&app);
     check(gpu != nullptr && draw != nullptr, "there is a GPU with Direct3D 12", error.message);
     if (gpu != nullptr && draw != nullptr) {

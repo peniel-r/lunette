@@ -21,6 +21,7 @@ typedef enum {
     PART_TABS,
     PART_ITEM,
     PART_TAB,
+    PART_IMAGE,
 } PartKind;
 
 typedef struct {

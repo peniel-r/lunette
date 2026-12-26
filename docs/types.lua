@@ -172,6 +172,82 @@ function fs.copy(from, to) end
 ---@return Error? error
 function fs.path(path) end
 
+---What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
+gpu = {}
+
+---@class Painter
+local Painter = {}
+
+---Closes it. Closing it again does nothing.
+function Painter:close() end
+
+---Gives the width and the height of the canvas.
+---@return number[]
+function Painter:size() end
+
+---Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other.
+function Painter:push() end
+
+---Goes back to what the last `push` has remembered.
+function Painter:pop() end
+
+---Everything after this is drawn there.
+---@param x number
+---@param y number
+function Painter:move(x, y) end
+
+---Turns everything after this clockwise, around the place of `move`.
+---@param degrees number
+function Painter:rotate(degrees) end
+
+---Makes everything after this larger. With one number in both directions.
+---@param x number
+---@param y? number
+function Painter:scale(x, y) end
+
+---How much of everything after this is seen, from 0 to 1. Multiplies the one that there is.
+---@param alpha number
+function Painter:alpha(alpha) end
+
+---Nothing after this is drawn outside of the rectangle, until `pop`. It cannot be rotated.
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+function Painter:clip(x, y, width, height) end
+
+---Draws a rectangle, with round corners if there is a `radius`. With `line`, only its edge, that thick.
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param color string
+---@param radius? number
+---@param line? number
+function Painter:rect(x, y, width, height, color, radius, line) end
+
+---Draws a circle around a place. With `line`, only its edge, that thick.
+---@param x number
+---@param y number
+---@param radius number
+---@param color string
+---@param line? number
+function Painter:circle(x, y, radius, color, line) end
+
+---Draws a line, 1 wide if nothing else is said.
+---@param x1 number
+---@param y1 number
+---@param x2 number
+---@param y2 number
+---@param color string
+---@param width? number
+function Painter:line(x1, y1, x2, y2, color, width) end
+
+---Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on.
+---@param points number[]
+---@param color string
+function Painter:polygon(points, color) end
+
 ---The text format of web services and of many programs.
 json = {}
 
@@ -650,6 +726,19 @@ function Window:close() end
 ---@field hidden? boolean
 ---@field menu? MenuItem[]
 
+---`on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most 0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells blind users what can be seen. 240 by 160 if nothing else is said.
+---@class CanvasOptions
+---@field label? string
+---@field background? string
+---@field animated? boolean
+---@field on_frame? function
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
 ---`icon` is "none", "info", "warning" or "error". Without `buttons` there is OK.
 ---@class Question
 ---@field text string
@@ -767,6 +856,11 @@ function ui.list(options) end
 ---@return Control
 function ui.table(options) end
 
+---An area that a function draws with the GPU, up to once for each refresh of the screen. The first one loads the driver, which takes about 100 MB.
+---@param options? CanvasOptions
+---@return Control
+function ui.canvas(options) end
+
 ---Gives what the user has written, or the text or label of any other control.
 ---@return string
 function Control:text() end
@@ -806,6 +900,17 @@ function Control:set_items(items) end
 ---Replaces the rows of a table.
 ---@param rows string[][]
 function Control:set_rows(rows) end
+
+---Lets another function draw a canvas. One that fails is not called again until `redraw` or this.
+---@param run function
+function Control:on_frame(run) end
+
+---Whether a canvas is drawn again and again.
+---@param on boolean
+function Control:set_animated(on) end
+
+---Draws a canvas again soon.
+function Control:redraw() end
 
 ---Whether the user can use it. For a group, this is about all in it.
 ---@param disabled boolean

@@ -1,4 +1,5 @@
-// Gives recorded frames to the GPU, with Direct3D 12 through SDL. The driver is loaded by gpu_create, and only then.
+// Gives recorded frames to the GPU, with Direct3D 12 through SDL. gpu_create needs half a second to load the driver,
+// unless driver.h has done that.
 // For the main thread.
 #ifndef LUNETTE_GPU_H
 #define LUNETTE_GPU_H
@@ -11,11 +12,11 @@
 typedef struct Gpu       Gpu;
 typedef struct GpuWindow GpuWindow;
 
-[[nodiscard]] Gpu *gpu_create(App *app, Error *error);
+[[nodiscard]] Gpu *gpu_create(Error *error);
 void               gpu_destroy(Gpu *gpu); // Its windows first. nullptr is fine
 
 // Shows frames in a child window, which must exist until gpu_window_destroy
-[[nodiscard]] GpuWindow *gpu_window_create(Gpu *gpu, HWND child, Error *error);
+[[nodiscard]] GpuWindow *gpu_window_create(Gpu *gpu, App *app, HWND child, Error *error);
 void                     gpu_window_destroy(GpuWindow *window); // nullptr is fine
 
 typedef enum {

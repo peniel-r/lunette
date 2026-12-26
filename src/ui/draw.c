@@ -427,6 +427,7 @@ static void draw_control(const Canvas *c, Control *control) {
         case CONTROL_COLUMN:
         case CONTROL_ROW:
         case CONTROL_SPACE:
+        case CONTROL_CANVAS: // The GPU does that
             break;
         case CONTROL_LABEL:
             surface_layout(c->surface, control_label(control, control->box.width), control->box.x, control->box.y,

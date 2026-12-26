@@ -36,6 +36,10 @@ struct Draw {
     State  states[DRAW_DEPTH_MAX + 1];
 };
 
+static void end_painter(void *) {} // The canvas owns the Draw
+
+const ObjectType PAINTER_TYPE = { .name = "Painter", .destroy = end_painter };
+
 // ---- Memory
 
 static void free_items(App *app, Items *items, size_t size) {

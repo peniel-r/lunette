@@ -1,4 +1,4 @@
-#include "ui/ui.h"
+#include "ui/canvas.h"
 
 #include <objbase.h>
 #include <stdlib.h>
@@ -95,6 +95,7 @@ static void destroy_ui(void *state) {
     while (ui->first != nullptr) {
         window_close(ui->first);
     }
+    canvas_stop_all(ui);
     if (ui->renderer != nullptr) {
         renderer_destroy(ui->renderer);
     }
@@ -138,6 +139,9 @@ void control_forget_callbacks(Control *control) {
     callback_release(app, control->on_change);
     callback_release(app, control->on_use);
     menu_free(app, control->menu);
+    if (control->canvas != nullptr) {
+        canvas_forget_callbacks(control);
+    }
     control->on_change = control->on_use = 0;
     control->menu                        = nullptr;
 }
@@ -150,6 +154,7 @@ void control_release(Control *control) {
     while (control->first != nullptr) {
         control_remove(control->first);
     }
+    canvas_destroy(control);
     control_forget_callbacks(control);
     wide_text_free(app, &control->text);
     wide_text_free(app, &control->hint);

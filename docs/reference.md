@@ -116,6 +116,58 @@ A file or folder. `modified` is in seconds since 1970, as `time.unix`.
 - `is_folder: boolean`
 - `is_link: boolean`
 
+## gpu
+
+What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
+
+### `Painter:size()` → `number[]`
+
+Gives the width and the height of the canvas.
+
+### `Painter:push()`
+
+Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other.
+
+### `Painter:pop()`
+
+Goes back to what the last `push` has remembered.
+
+### `Painter:move(x: number, y: number)`
+
+Everything after this is drawn there.
+
+### `Painter:rotate(degrees: number)`
+
+Turns everything after this clockwise, around the place of `move`.
+
+### `Painter:scale(x: number, y?: number)`
+
+Makes everything after this larger. With one number in both directions.
+
+### `Painter:alpha(alpha: number)`
+
+How much of everything after this is seen, from 0 to 1. Multiplies the one that there is.
+
+### `Painter:clip(x: number, y: number, width: number, height: number)`
+
+Nothing after this is drawn outside of the rectangle, until `pop`. It cannot be rotated.
+
+### `Painter:rect(x: number, y: number, width: number, height: number, color: string, radius?: number, line?: number)`
+
+Draws a rectangle, with round corners if there is a `radius`. With `line`, only its edge, that thick.
+
+### `Painter:circle(x: number, y: number, radius: number, color: string, line?: number)`
+
+Draws a circle around a place. With `line`, only its edge, that thick.
+
+### `Painter:line(x1: number, y1: number, x2: number, y2: number, color: string, width?: number)`
+
+Draws a line, 1 wide if nothing else is said.
+
+### `Painter:polygon(points: number[], color: string)`
+
+Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on.
+
 ## json
 
 The text format of web services and of many programs.
@@ -429,6 +481,10 @@ Items below each other, of which one can be selected.
 
 Rows with columns, of which one can be selected.
 
+### `ui.canvas(options?: CanvasOptions)` → `Control`
+
+An area that a function draws with the GPU, up to once for each refresh of the screen. The first one loads the driver, which takes about 100 MB.
+
 ### `Control:text()` → `string`
 
 Gives what the user has written, or the text or label of any other control.
@@ -468,6 +524,18 @@ Replaces the items of a choice or list.
 ### `Control:set_rows(rows: string[][])`
 
 Replaces the rows of a table.
+
+### `Control:on_frame(run: function)`
+
+Lets another function draw a canvas. One that fails is not called again until `redraw` or this.
+
+### `Control:set_animated(on: boolean)`
+
+Whether a canvas is drawn again and again.
+
+### `Control:redraw()`
+
+Draws a canvas again soon.
 
 ### `Control:set_disabled(disabled: boolean)`
 
@@ -712,6 +780,21 @@ One of the tabs.
 - `pages: Page[]`
 - `selected?: integer`
 - `on_change?: function`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### CanvasOptions
+
+`on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most 0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells blind users what can be seen. 240 by 160 if nothing else is said.
+
+- `label?: string`
+- `background?: string`
+- `animated?: boolean`
+- `on_frame?: function`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`

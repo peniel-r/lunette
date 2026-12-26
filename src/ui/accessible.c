@@ -174,7 +174,7 @@ static bool can(const Element *element, Ability ability) {
         [PART_SWITCH] = DO_TOGGLE, [PART_CHECK] = DO_TOGGLE,   [PART_CHOICE] = DO_EXPAND | DO_VALUE,
         [PART_SLIDER] = DO_RANGE,  [PART_PROGRESS] = DO_RANGE, [PART_EDIT] = DO_VALUE,
         [PART_LIST] = DO_LIST,     [PART_TABS] = DO_LIST,      [PART_ITEM] = DO_SELECT | DO_INVOKE,
-        [PART_TAB] = DO_SELECT,
+        [PART_TAB] = DO_SELECT,    [PART_IMAGE] = 0,
     };
     const AccessiblePart *part = part_of(element);
     return part != nullptr && (ABILITIES[part->kind] & ability) != 0;
@@ -318,7 +318,7 @@ static HRESULT STDMETHODCALLTYPE simple_property(IRawElementProviderSimple *this
         [PART_SLIDER] = UIA_SliderControlTypeId,  [PART_PROGRESS] = UIA_ProgressBarControlTypeId,
         [PART_EDIT] = UIA_EditControlTypeId,      [PART_LIST] = UIA_ListControlTypeId,
         [PART_TABS] = UIA_TabControlTypeId,       [PART_ITEM] = UIA_ListItemControlTypeId,
-        [PART_TAB] = UIA_TabItemControlTypeId,
+        [PART_TAB] = UIA_TabItemControlTypeId,    [PART_IMAGE] = UIA_ImageControlTypeId,
     };
     const Element        *element = ELEMENT(this, simple);
     const AccessiblePart *part    = part_of(element);
@@ -351,7 +351,8 @@ static HRESULT STDMETHODCALLTYPE simple_property(IRawElementProviderSimple *this
             answer = part->is_password;
             break;
         case UIA_IsKeyboardFocusablePropertyId:
-            answer = part == nullptr || (part->kind != PART_TEXT && part->kind != PART_PROGRESS && !part->is_disabled);
+            answer = part == nullptr || (part->kind != PART_TEXT && part->kind != PART_PROGRESS &&
+                                         part->kind != PART_IMAGE && !part->is_disabled);
             break;
         case UIA_IsOffscreenPropertyId:
             answer = IsRectEmpty(&part->rect);

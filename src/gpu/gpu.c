@@ -2,6 +2,7 @@
 #include "kernel/app.h"
 
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 
 static const uint8_t VERTEX_SHADER[] = {
 #embed "shaders/canvas_vertex.dxil"
@@ -14,7 +15,6 @@ constexpr int                  FORMATS_MAX = 4;
 constexpr SDL_GPUTextureFormat READ_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
 struct Gpu {
-    App            *app;
     SDL_GPUDevice  *device;
     SDL_GPUShader  *vertex_shader, *pixel_shader;
     SDL_GPUSampler *smooth;
@@ -30,6 +30,7 @@ struct Gpu {
 };
 
 struct GpuWindow {
+    App        *app;
     Gpu        *gpu;
     SDL_Window *window;
     bool        is_claimed;
@@ -85,13 +86,12 @@ static bool set_up(Gpu *gpu) {
            gpu->white != nullptr;
 }
 
-Gpu *gpu_create(App *app, Error *error) {
-    Gpu *gpu = app_allocate(app, sizeof(*gpu));
+Gpu *gpu_create(Error *error) {
+    Gpu *gpu = calloc(1, sizeof(*gpu));
     if (gpu == nullptr) {
         error_set(error, "no_memory", "start the GPU", "no memory");
         return nullptr;
     }
-    gpu->app = app;
     if (!set_up(gpu)) {
         error_set(error, "not_supported", "start the GPU", "Direct3D 12 does not work here: %s", SDL_GetError());
         gpu_destroy(gpu);
@@ -121,7 +121,7 @@ void gpu_destroy(Gpu *gpu) {
     if (gpu->has_video) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
-    app_free(gpu->app, gpu, sizeof(*gpu));
+    free(gpu);
 }
 
 static SDL_GPUGraphicsPipeline *create_pipeline(const Gpu *gpu, SDL_GPUTextureFormat format) {
@@ -279,12 +279,13 @@ static bool draw_frame_to(Gpu *gpu, SDL_GPUCommandBuffer *commands, const Frame 
 
 // ---- Windows
 
-GpuWindow *gpu_window_create(Gpu *gpu, HWND child, Error *error) {
-    GpuWindow *window = app_allocate(gpu->app, sizeof(*window));
+GpuWindow *gpu_window_create(Gpu *gpu, App *app, HWND child, Error *error) {
+    GpuWindow *window = app_allocate(app, sizeof(*window));
     if (window == nullptr) {
         error_set(error, "no_memory", "create a canvas", "no memory");
         return nullptr;
     }
+    window->app                 = app;
     window->gpu                 = gpu;
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, child);
@@ -307,7 +308,7 @@ void gpu_window_destroy(GpuWindow *window) {
         SDL_ReleaseWindowFromGPUDevice(window->gpu->device, window->window);
     }
     SDL_DestroyWindow(window->window); // Not the window itself, which is not of SDL
-    app_free(window->gpu->app, window, sizeof(*window));
+    app_free(window->app, window, sizeof(*window));
 }
 
 Shown gpu_show(GpuWindow *window, const Draw *draw) {
@@ -324,6 +325,7 @@ Shown gpu_show(GpuWindow *window, const Draw *draw) {
         SDL_CancelGPUCommandBuffer(commands);
         return ok ? SHOWN_LATER : SHOWN_LOST;
     }
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST); // Of its window. Nobody reads them
     SDL_GPUTextureFormat format = SDL_GetGPUSwapchainTextureFormat(gpu->device, window->window);
     ok                          = draw_frame_to(gpu, commands, &frame, target, format, width, height);
     return SDL_SubmitGPUCommandBuffer(commands) && ok ? SHOWN : SHOWN_LOST;

@@ -91,9 +91,10 @@ static void list_control(const Window *window, Control *control, AccessibleParts
         [CONTROL_CHECK] = PART_CHECK,       [CONTROL_CHOICE] = PART_CHOICE, [CONTROL_SLIDER] = PART_SLIDER,
         [CONTROL_PROGRESS] = PART_PROGRESS, [CONTROL_INPUT] = PART_EDIT,    [CONTROL_EDITOR] = PART_EDIT,
         [CONTROL_LIST] = PART_LIST,         [CONTROL_TABLE] = PART_LIST,    [CONTROL_TABS] = PART_TABS,
-        [CONTROL_MENU] = PART_MENU,
+        [CONTROL_MENU] = PART_MENU,         [CONTROL_CANVAS] = PART_IMAGE,
     };
-    if (control->kind < CONTROL_LABEL || (control->kind == CONTROL_LABEL && control->text.length == 0)) {
+    bool needs_name = control->kind == CONTROL_LABEL || control->kind == CONTROL_CANVAS;
+    if (control->kind < CONTROL_LABEL || (needs_name && control->text.length == 0)) {
         return;
     }
     bool           is_focused = window->focus == control;

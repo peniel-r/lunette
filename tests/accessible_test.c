@@ -7,7 +7,8 @@ static const char CODE[] =
     "local log = {} local function note(name) return function(v) log[#log + 1] = name .. tostring(v) end end\n"
     "local name = ui.input { label = 'Name', text = 'Ada ä', on_change = note 'name' }\n"
     "window = ui.window({ title = 'Test', menus = { { text = 'File', items = { { text = 'x' } } } } }, {\n"
-    "ui.label { text = 'Hello' }, name, ui.input { label = 'Secret', text = 'xyz', password = true },\n"
+    "ui.label { text = 'Hello' }, ui.canvas { label = 'Shapes', height = 20 }, ui.canvas { height = 20 }, name, "
+    "ui.input { label = 'Secret', text = 'xyz', password = true },\n"
     "ui.switch { text = 'Sound', on = true, on_change = note 'sound' }, ui.slider { label = 'Volume', min = 10, max = "
     "20, value = 12, on_change = note 'volume' },\n"
     "ui.list { label = 'List', items = { 'one', 'two', 'three' }, selected = 2, on_change = note 'list' },\n"
@@ -152,8 +153,11 @@ static void check_rest(IUIAutomationElement *root) {
     IUIAutomationValuePattern  *chosen = pattern(theme, UIA_ValuePatternId, &VALUE);
     IUIAutomationInvokePattern *use    = pattern(off, UIA_InvokePatternId, &INVOKE),
                                *press  = pattern(save, UIA_InvokePatternId, &INVOKE);
-    BOOL is_enabled                    = TRUE;
-    BSTR text                          = nullptr;
+    IUIAutomationElement *shapes       = find(root, L"Shapes", UIA_ImageControlTypeId);
+    check(shapes != nullptr, "a canvas is a picture with a name", "it is not there");
+    release(shapes);
+    BOOL is_enabled = TRUE;
+    BSTR text       = nullptr;
     RECT a = {}, b = {};
     check(off != nullptr && SUCCEEDED(off->lpVtbl->get_CurrentIsEnabled(off, &is_enabled)) && !is_enabled &&
               use != nullptr && FAILED(use->lpVtbl->Invoke(use)),

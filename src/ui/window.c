@@ -1,4 +1,4 @@
-#include "ui/ui.h"
+#include "ui/canvas.h"
 
 #include <dwmapi.h>
 #include <imm.h>
@@ -124,6 +124,11 @@ void window_update(Window *window) {
         client_size(window, &width, &height);
         window->needs_layout = false;
         control_place(window->root, (Box){ 0, 0, (float)width / scale_of(window), (float)height / scale_of(window) });
+        for (Control *control = window->root; control != nullptr; control = control_next(window->root, control)) {
+            if (control->canvas != nullptr) {
+                canvas_place(control);
+            }
+        }
     }
     if (window->focus != nullptr && !control_takes_focus(window->focus)) { // It was hidden or disabled
         window->focus = nullptr;
@@ -576,12 +581,22 @@ void window_release(Window *window) {
     }
 }
 
+// Before the windows of its canvases go with the one around them
+static void leave_window(Control *root) {
+    for (Control *control = root; control != nullptr; control = control_next(root, control)) {
+        if (control->canvas != nullptr) {
+            canvas_leave(control);
+        }
+    }
+}
+
 void window_close(Window *window) {
     HWND handle = window->handle;
     Ui  *ui     = window->ui;
     if (handle == nullptr) {
         return;
     }
+    leave_window(window->root);
     accessible_close(&window->accessible);
     SetWindowLongPtrW(handle, GWLP_USERDATA, 0); // Nothing more comes from Windows
     window->handle = nullptr;
@@ -614,7 +629,8 @@ void window_set_title(Window *window, Text title) {
     }
 }
 
-void window_forget(Window *window, const Control *control) {
+void window_forget(Window *window, Control *control) {
+    leave_window(control);
     Control **places[] = { &window->focus, &window->hot, &window->dragged };
     for (int i = 0; i < 3; i++) {
         const Control *inner = *places[i];
