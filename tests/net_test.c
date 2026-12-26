@@ -60,6 +60,16 @@ static void serve(SOCKET client, char *request, size_t length, size_t cap) {
                                                 40,  35,  111, 196, 49, 0,  235, 27,  9,  34,  8,  7,   0,   0 };
         answer(client, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %zu\r\n\r\n", sizeof(PACKED));
         send(client, (const char *)PACKED, sizeof(PACKED), 0);
+    } else if (goes_to(request, "/chosen")) { // As servers do that like deflate better, with the header of zlib
+        static const unsigned char DEFLATED[] = { 120, 156, 43,  205, 43, 72, 76,  206, 78, 77,
+                                                  81,  40,  197, 96,  0,  0,  148, 35,  10, 66 };
+        if (strstr(request, "deflate") != nullptr) {
+            answer(client, "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: %zu\r\n\r\n",
+                   sizeof(DEFLATED));
+            send(client, (const char *)DEFLATED, sizeof(DEFLATED), 0);
+        } else {
+            answer_text(client, strstr(request, "gzip") != nullptr ? "gzip is asked for" : "nothing is");
+        }
     } else if (goes_to(request, "/missing")) {
         answer(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone");
     } else if (goes_to(request, "/empty")) {
@@ -238,6 +248,8 @@ static const Script SCRIPTS[] = {
     { "a header beyond ASCII", "net.fetch(URL, { headers = { a = 'é' } })", "something else than ASCII" },
     { "an answer that is packed",
       "local r = assert(net.fetch(URL .. '/packed')) assert(r.body == ('unpacked '):rep(200), #r.body)", nullptr },
+    { "an answer from a server that packs in another way",
+      "local r = assert(net.fetch(URL .. '/chosen')) assert(r.body == 'gzip is asked for', r.body)", nullptr },
     { "only the headers",
       "local r = assert(net.fetch(URL .. '/big', { method = 'HEAD' })) assert(r.ok and r.body == '')", nullptr },
     { "a header that is none", "net.fetch(URL, { headers = { ['a b'] = '' } })", "a b is no header" },

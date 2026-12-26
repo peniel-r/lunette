@@ -276,7 +276,7 @@ static bool set_options(Fetch *fetch, HINTERNET request) {
     // Redirects are followed by us, because each host has to be allowed. Cookies would mix the requests of an app, and
     // the name and password of the user are for nobody
     DWORD     off     = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    DWORD     unpack  = WINHTTP_DECOMPRESSION_FLAG_ALL;
+    DWORD     unpack  = WINHTTP_DECOMPRESSION_FLAG_GZIP; // Its deflate fails with the header that servers send
     DWORD     headers = HEADERS_MAX;
     DWORD_PTR context = (DWORD_PTR)fetch;
     int       wait_ms = (int)(fetch->timeout * 1000) + 1000; // Our own limit comes first
