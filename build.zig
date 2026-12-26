@@ -22,6 +22,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/platform/file.c",
     "src/platform/gamepads.c",
     "src/platform/hash.c",
+    "src/platform/meter.c",
     "src/platform/path.c",
     "src/platform/sdl.c",
     "src/platform/winrt.c",
@@ -99,6 +100,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/platform/file.h",
     "src/platform/gamepads.h",
     "src/platform/hash.h",
+    "src/platform/meter.h",
     "src/platform/path.h",
     "src/platform/sdl.h",
     "src/platform/winrt.h",
@@ -156,8 +158,9 @@ const lunette_headers: []const []const u8 = &.{
 // The Windows Runtime, which has another name in the libraries of the Windows SDK
 const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
 const lunette_libraries: []const []const u8 = &.{
-    "advapi32", "bcrypt", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32", "hid",
-    "imm32", "mfuuid",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "userenv", "uuid", "winhttp",
+    "advapi32", "bcrypt", "d2d1",  "d3d11", "dcomp",    "dwmapi",   "dwrite",   "dxgi",    "dxguid",  "gdi32",  "hid",     "iphlpapi",
+    "imm32",    "mfuuid", "ntdll", "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "userenv", "uuid",
+    "winhttp",
 };
 const render_source = "src/render/render.cpp";
 

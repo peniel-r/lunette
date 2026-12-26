@@ -202,6 +202,23 @@ static const struct {
     { "sleeping takes the time it should",
       "local t = time.now() time.sleep(0.05) t = time.now() - t assert(t >= 0.049 and t < 1, t)", nullptr },
     { "the clock of the PC", "local t = time.unix() assert(t > 1.7e9 and t < 1e10)", nullptr },
+    { "the date", // Of a Friday. At noon in London no place on earth has another day, except for a few islands
+      "local d = time.date(1735041600 + 3 * 86400) assert(d.year == 2024 and d.month == 12 and d.day == 27, d.day)\n"
+      "assert(d.weekday == 5 and d.minute < 60 and d.second == 0 and d.hour < 24)\n"
+      "assert(d.month_name ~= '' and d.weekday_name ~= '' and d.short_time ~= '' and #d.long_date > 6)",
+      nullptr },
+    { "the date is now if nothing else is said",
+      "local a, d, b = time.date(time.unix() - 1), time.date(), time.date(time.unix() + 1)\n"
+      "local function n(t) return ((t.day * 24 + t.hour) * 60 + t.minute) * 60 + t.second end\n"
+      "assert(d.day == 1 or (n(a) <= n(d) and n(d) <= n(b)))",
+      nullptr },
+    { "each weekday has its number and its name",
+      "local names = {} for i = 1, 7 do local d = time.date(1735041600 + (i + 5) * 86400) assert(d.weekday == i, "
+      "d.weekday) names[d.weekday_name] = true end local n = 0 for _ in pairs(names) do n = n + 1 end assert(n == 7)",
+      nullptr },
+    { "a time that is no date", "time.date(1e300)", "is no time from 1970 to 9999" },
+    { "nor before 1970", "time.date(-1)", "is no time from 1970 to 9999" },
+    { "nor a number that is none", "time.date(0 / 0)", "is no time from 1970 to 9999" },
     { "wait raises the error itself",
       "local e = {} local ok, got = pcall(async.start(function() time.sleep(0) error(e) end).wait) assert(not ok)\n"
       "local t = async.start(function() time.sleep(0) error(e) end) ok, got = pcall(t.wait, t)\n"

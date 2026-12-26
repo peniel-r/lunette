@@ -265,20 +265,29 @@ static void check_scripts(void) {
     command("rmdir \"%%LOCALAPPDATA%%\\Lunette\\%s\"", name); // Only if it is empty, which it should be
 
     // Without a limit
-    Grant all[]    = { { .capability = "fs.read", .is_all = true }, { .capability = "fs.write", .is_all = true } };
-    package.grants = all;
+    Grant all[]                    = { { .capability = "fs.read", .is_all = true },
+                                       { .capability = "fs.write", .is_all = true },
+                                       { .capability = "fs.drives", .is_all = true } };
+    package.grants                 = all;
+    package.grant_count            = 3;
     static const Script ANYWHERE[] = {
         { "`true` allows every folder",
           "assert(fs.read(ROOT .. 'out/secret') == 's') assert(fs.write(ROOT .. 'out/new', 'x'))\n"
           "assert(fs.remove(ROOT .. 'out/new') and #fs.list('C:/') > 3 and fs.info('C:/').is_folder)\n" FAILS(
               "fs.write('C:/', 'x')", "invalid"),
           nullptr },
+        { "drives, with their sizes",
+          "local c for _, d in ipairs(assert(fs.drives())) do assert(d.path:match '^%u:/$' and d.free <= d.size, "
+          "d.path)\n"
+          "if d.path == 'C:/' then c = d end end assert(c.size > 1e9 and c.free > 0 and c.is_fixed)\n"
+          "assert(fs.info(c.path).is_folder)",
+          nullptr },
     };
     if (running_start(&running, &package)) {
         lua_State *L = host_state(running.host);
         lua_pushfstring(L, "%s/", g_root);
         lua_setglobal(L, "ROOT");
-        running_check(&running, ANYWHERE, 1);
+        running_check(&running, ANYWHERE, 2);
     }
     running_stop(&running);
 
@@ -288,12 +297,13 @@ static void check_scripts(void) {
         { "without a capability, only its own folders",
           "assert(fs.read('app/main.lua') == 'x' and fs.list('data'))\n" FAILS("fs.read(ROOT .. 'in/x')", "denied"),
           nullptr },
+        { "nor drives", "fs.drives()", "needs the capability 'fs.drives'" },
     };
     if (running_start(&running, &package)) {
         lua_State *L = host_state(running.host);
         lua_pushfstring(L, "%s/", g_root);
         lua_setglobal(L, "ROOT");
-        running_check(&running, NOWHERE, 1);
+        running_check(&running, NOWHERE, 2);
     }
     running_stop(&running);
     check(command("rmdir \"%%LOCALAPPDATA%%\\Lunette\\%s\"", name), "the folder for data goes away", "it does not");

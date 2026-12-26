@@ -1,5 +1,6 @@
 #include "base/wide.h"
 #include "modules/modules.h"
+#include "platform/meter.h"
 
 #include <windows.h>
 
@@ -115,10 +116,65 @@ static CallStatus system_idle(Call *call) {
     return CALL_OK;
 }
 
+// ---- How busy it is
+
+typedef struct {
+    App  *app;
+    Meter meter;
+} MeterObject;
+
+static void destroy_meter(void *object) {
+    MeterObject *meter = object;
+    app_free(meter->app, meter, sizeof(*meter));
+}
+
+static const ObjectType METER = { .name = "Meter", .destroy = destroy_meter };
+
+static CallStatus system_meter(Call *call) {
+    MeterObject *meter = app_allocate(call->app, sizeof(*meter));
+    if (meter == nullptr) {
+        return call_misuse(call, "no memory for a meter");
+    }
+    meter->app = call->app;
+    meter_start(&meter->meter);
+    return call_return_object(call, &METER, meter);
+}
+
+static CallStatus meter_read_all(Call *call) {
+    constexpr int  COUNT   = 8;
+    MeterObject   *meter   = call->arguments[0].object;
+    const Reading *reading = meter_read(&meter->meter);
+    size_t         count   = (size_t)reading->core_count;
+    Value         *fields  = arena_push(&call->app->call, (COUNT + count) * sizeof(Value), alignof(Value));
+    if (fields == nullptr) {
+        return call_misuse(call, "no memory for the reading");
+    }
+    Value *cores = fields + COUNT;
+    for (size_t i = 0; i < count; i++) {
+        cores[i] = value_number(reading->cores[i]);
+    }
+    fields[0]    = value_number(reading->cpu);
+    fields[1]    = value_list(VALUE_LIST, cores, count);
+    fields[2]    = value_integer((int64_t)reading->memory);
+    fields[3]    = value_integer((int64_t)reading->memory_total);
+    fields[4]    = value_number(reading->disk_read);
+    fields[5]    = value_number(reading->disk_written);
+    fields[6]    = value_number(reading->received);
+    fields[7]    = value_number(reading->sent);
+    call->result = value_list(VALUE_RECORD, fields, COUNT);
+    return CALL_OK;
+}
+
 static const Function FUNCTIONS[] = {
     { "monitors", system_monitors, "", "Monitor[]", nullptr, "Lists the monitors." },
     { "info", system_info, "", "SystemInfo", nullptr, "Tells what Windows is set to." },
     { "idle", system_idle, "", "number", nullptr, "Seconds since the user has last used the keyboard or the mouse." },
+    { "meter", system_meter, "", "Meter", nullptr,
+      "Starts to measure how busy the PC is. Each meter counts for itself, so two parts of an app do not disturb each "
+      "other." },
+    { "Meter:read", meter_read_all, "", "Reading", nullptr,
+      "Tells about the time since the last `read`, or since the meter was made. Within a tenth of a second, it is the "
+      "same reading again. Takes about 2 ms, so once a second costs nothing that can be measured." },
 };
 static const RecordType RECORDS[] = {
     { "Monitor",
@@ -128,12 +184,19 @@ static const RecordType RECORDS[] = {
     { "SystemInfo",
       "build: integer, language: string, is_dark: boolean, is_high_contrast: boolean, processors: integer",
       "`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`." },
+    { "Reading",
+      "cpu: number, cores: number[], memory: integer, memory_total: integer, disk_read: number, disk_written: number, "
+      "received: number, sent: number",
+      "`cpu` is from 0 to 1, for all processors together, and `cores` for each one. `memory` is what is in use, in "
+      "bytes. "
+      "The others are bytes per second: of all drives that are built in, and of all network adapters." },
     {},
 };
 
 const Module SYSTEM_MODULE = {
     .name           = "system",
     .help           = "The PC and how it is set up.",
+    .types          = (const ObjectType *const[]){ &METER, nullptr },
     .records        = RECORDS,
     .functions      = FUNCTIONS,
     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),

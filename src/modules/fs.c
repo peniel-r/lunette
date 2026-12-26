@@ -673,6 +673,38 @@ static CallStatus fs_append(Call *call) {
     return start_with_text(call, append_work);
 }
 
+static void drives_work(Job *base) {
+    constexpr int FIELDS = 5, LETTERS = 26;
+    DWORD         drives = GetLogicalDrives();
+    size_t        count  = 0;
+    Value        *items  = job_values(base, LETTERS);
+    for (int i = 0; i < LETTERS && !job_is_stopped(base); i++) {
+        ULARGE_INTEGER free = {}, size = {};
+        wchar_t        root[] = { (wchar_t)(L'A' + i), L':', L'\\', 0 }, name[MAX_PATH + 1] = L"";
+        UINT           type = (drives >> i & 1) != 0 ? GetDriveTypeW(root) : DRIVE_NO_ROOT_DIR;
+        if (type == DRIVE_NO_ROOT_DIR || !GetDiskFreeSpaceExW(root, &free, &size, nullptr)) {
+            continue; // Also without a disk in it
+        }
+        GetVolumeInformationW(root, name, MAX_PATH + 1, nullptr, nullptr, nullptr, nullptr, 0);
+        char   path[] = { (char)('A' + i), ':', '/', 0 };
+        Value *fields = job_values(base, FIELDS);
+        if (items == nullptr || fields == nullptr) {
+            return;
+        }
+        fields[0]      = value_text(job_copy(base, text_of(path)));
+        fields[1]      = value_text(job_text(base, name, wcslen(name)));
+        fields[2]      = value_integer((int64_t)size.QuadPart);
+        fields[3]      = value_integer((int64_t)free.QuadPart);
+        fields[4]      = value_boolean(type == DRIVE_FIXED);
+        items[count++] = value_list(VALUE_RECORD, fields, FIELDS);
+    }
+    base->result = value_list(VALUE_LIST, items, count);
+}
+
+static CallStatus fs_drives(Call *call) {
+    return job_start(call, job_create(call, sizeof(Job), drives_work));
+}
+
 static CallStatus fs_list(Call *call) {
     return start(call, create(call, list_work));
 }
@@ -728,11 +760,17 @@ static const Function FUNCTIONS[] = {
       "Moves or renames a file or folder. It is an error if there is something already. Needs `fs.write` for both." },
     { "copy", fs_copy, "from: string, to: string", "later error", nullptr,
       "Copies a file. It is an error if there is something already. Needs `fs.read` and `fs.write`." },
+    { "drives", fs_drives, "", "later Drive[] | error", "fs.drives",
+      "Says which drives there are and how full they are. Not those without a disk in them." },
     { "path", fs_path, "path: string", "string | error", nullptr,
       "Gives the full path of Windows for `documents/notes.txt`, for other programs." },
 };
 static const RecordType RECORDS[] = {
     { "FileInfo", INFO_FIELDS, "A file or folder. `modified` is in seconds since 1970, as `time.unix`." },
+    { "Drive", "path: string, name: string, size: integer, free: integer, is_fixed: boolean",
+      "`path` is such as `C:/`. `free` is what this user can still fill, in bytes. `is_fixed` is true for those that "
+      "are "
+      "built in." },
     {},
 };
 static const Scope SCOPES[] = {

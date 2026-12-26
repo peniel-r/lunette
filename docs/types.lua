@@ -269,6 +269,14 @@ fs = {}
 ---@field is_folder boolean
 ---@field is_link boolean
 
+---`path` is such as `C:/`. `free` is what this user can still fill, in bytes. `is_fixed` is true for those that are built in.
+---@class Drive
+---@field path string
+---@field name string
+---@field size integer
+---@field free integer
+---@field is_fixed boolean
+
 ---Reads a whole file, up to 64 MB. `fs.read` in app.toml has to list its folder.
 ---@async
 ---@param path string
@@ -335,6 +343,13 @@ function fs.move(from, to) end
 ---@return true?
 ---@return Error? error
 function fs.copy(from, to) end
+
+---Says which drives there are and how full they are. Not those without a disk in them.
+---@async
+---Needs the capability `fs.drives`.
+---@return Drive[]?
+---@return Error? error
+function fs.drives() end
 
 ---Gives the full path of Windows for `documents/notes.txt`, for other programs.
 ---@param path string
@@ -918,6 +933,12 @@ function Serial:signals() end
 ---The PC and how it is set up.
 system = {}
 
+---@class Meter
+local Meter = {}
+
+---Closes it. Closing it again does nothing.
+function Meter:close() end
+
 ---A monitor, in pixels. The part that the taskbar leaves free begins with `work_`. `scale` is 1.5 for 150%.
 ---@class Monitor
 ---@field name string
@@ -940,6 +961,17 @@ system = {}
 ---@field is_high_contrast boolean
 ---@field processors integer
 
+---`cpu` is from 0 to 1, for all processors together, and `cores` for each one. `memory` is what is in use, in bytes. The others are bytes per second: of all drives that are built in, and of all network adapters.
+---@class Reading
+---@field cpu number
+---@field cores number[]
+---@field memory integer
+---@field memory_total integer
+---@field disk_read number
+---@field disk_written number
+---@field received number
+---@field sent number
+
 ---Lists the monitors.
 ---@return Monitor[]
 function system.monitors() end
@@ -952,8 +984,30 @@ function system.info() end
 ---@return number
 function system.idle() end
 
+---Starts to measure how busy the PC is. Each meter counts for itself, so two parts of an app do not disturb each other.
+---@return Meter
+function system.meter() end
+
+---Tells about the time since the last `read`, or since the meter was made. Within a tenth of a second, it is the same reading again. Takes about 2 ms, so once a second costs nothing that can be measured.
+---@return Reading
+function Meter:read() end
+
 ---Waiting and measuring.
 time = {}
+
+---`weekday` is 1 for Monday and 7 for Sunday. The texts are in the language of the user, and as Windows is set to write them: `short_time` is such as `17:05` or `5:05 PM`.
+---@class Date
+---@field year integer
+---@field month integer
+---@field day integer
+---@field hour integer
+---@field minute integer
+---@field second integer
+---@field weekday integer
+---@field month_name string
+---@field weekday_name string
+---@field long_date string
+---@field short_time string
 
 ---Waits at least this long. Windows adds up to 16 ms.
 ---@async
@@ -967,6 +1021,11 @@ function time.now() end
 ---Seconds since 1970, by the clock of the PC, which can be changed.
 ---@return number
 function time.unix() end
+
+---The date and time where the user is, now or at a time as `unix` gives it.
+---@param seconds? number
+---@return Date
+function time.date(seconds) end
 
 ---Windows with controls. The functions in the options, such as `on_click`, run as tasks, so they can wait.
 ui = {}

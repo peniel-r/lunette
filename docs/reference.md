@@ -228,6 +228,10 @@ Moves or renames a file or folder. It is an error if there is something already.
 
 Copies a file. It is an error if there is something already. Needs `fs.read` and `fs.write`. Waits.
 
+### `fs.drives()` → `Drive[]`, or `nil` and an error
+
+Says which drives there are and how full they are. Not those without a disk in them. Waits. Needs `fs.drives`.
+
 ### `fs.path(path: string)` → `string`, or `nil` and an error
 
 Gives the full path of Windows for `documents/notes.txt`, for other programs.
@@ -241,6 +245,16 @@ A file or folder. `modified` is in seconds since 1970, as `time.unix`.
 - `modified: number`
 - `is_folder: boolean`
 - `is_link: boolean`
+
+### Drive
+
+`path` is such as `C:/`. `free` is what this user can still fill, in bytes. `is_fixed` is true for those that are built in.
+
+- `path: string`
+- `name: string`
+- `size: integer`
+- `free: integer`
+- `is_fixed: boolean`
 
 ## gamepad
 
@@ -673,6 +687,14 @@ Tells what Windows is set to.
 
 Seconds since the user has last used the keyboard or the mouse.
 
+### `system.meter()` → `Meter`
+
+Starts to measure how busy the PC is. Each meter counts for itself, so two parts of an app do not disturb each other.
+
+### `Meter:read()` → `Reading`
+
+Tells about the time since the last `read`, or since the meter was made. Within a tenth of a second, it is the same reading again. Takes about 2 ms, so once a second costs nothing that can be measured.
+
 ### Monitor
 
 A monitor, in pixels. The part that the taskbar leaves free begins with `work_`. `scale` is 1.5 for 150%.
@@ -699,6 +721,19 @@ A monitor, in pixels. The part that the taskbar leaves free begins with `work_`.
 - `is_high_contrast: boolean`
 - `processors: integer`
 
+### Reading
+
+`cpu` is from 0 to 1, for all processors together, and `cores` for each one. `memory` is what is in use, in bytes. The others are bytes per second: of all drives that are built in, and of all network adapters.
+
+- `cpu: number`
+- `cores: number[]`
+- `memory: integer`
+- `memory_total: integer`
+- `disk_read: number`
+- `disk_written: number`
+- `received: number`
+- `sent: number`
+
 ## time
 
 Waiting and measuring.
@@ -714,6 +749,26 @@ Seconds since some moment in the past. Never goes back, so it is right for measu
 ### `time.unix()` → `number`
 
 Seconds since 1970, by the clock of the PC, which can be changed.
+
+### `time.date(seconds?: number)` → `Date`
+
+The date and time where the user is, now or at a time as `unix` gives it.
+
+### Date
+
+`weekday` is 1 for Monday and 7 for Sunday. The texts are in the language of the user, and as Windows is set to write them: `short_time` is such as `17:05` or `5:05 PM`.
+
+- `year: integer`
+- `month: integer`
+- `day: integer`
+- `hour: integer`
+- `minute: integer`
+- `second: integer`
+- `weekday: integer`
+- `month_name: string`
+- `weekday_name: string`
+- `long_date: string`
+- `short_time: string`
 
 ## ui
 

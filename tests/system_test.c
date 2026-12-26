@@ -2,6 +2,8 @@
 // not locked, no notification appears, and the clipboard is one of our own
 #include "script_test.h"
 
+#include <lauxlib.h>
+
 // ---- A program that listens at a pipe. It answers each line by what it says
 
 static wchar_t g_pipe[100];
@@ -130,6 +132,24 @@ static const Script SCRIPTS[] = {
       nullptr },
     { "how Windows is set up",
       "local i = system.info() assert(i.build > 10000 and #i.language >= 2 and i.processors > 0)", nullptr },
+    { "how busy the PC is",
+      "local m <close> = system.meter() local t = time.now() while time.now() - t < 0.4 do end\n"
+      "local r = m:read() local sum = 0 for _, c in ipairs(r.cores) do assert(c >= 0 and c <= 1, c) sum = sum + c end\n"
+      "assert(#r.cores == system.info().processors and sum > 0.3, sum) assert(math.abs(r.cpu - sum / #r.cores) < "
+      "1e-6)\n"
+      "assert(r.memory > 1e8 and r.memory < r.memory_total)\n"
+      "for _, k in ipairs { 'disk_read', 'disk_written', 'received', 'sent' } do assert(r[k] >= 0 and r[k] < 1e12, k) "
+      "end",
+      nullptr },
+    { "what is written to the disk is counted",
+      "local m <close> = system.meter() time.sleep(0.15) m:read() WRITE() time.sleep(0.15)\n"
+      "local w = m:read().disk_written assert(w > 8e6, w)",
+      nullptr },
+    { "a meter that is read too soon says the same again",
+      "local m <close> = system.meter() time.sleep(0.15) local a = m:read() local b = m:read()\n"
+      "assert(a.cpu == b.cpu and a.received == b.received and a.disk_read == b.disk_read and #b.cores == #a.cores)",
+      nullptr },
+    { "a meter that is closed", "local m = system.meter() m:close() m:read()", "it is closed" },
     { "how long nobody was here", "assert(system.idle() >= 0)", nullptr },
     { "a title that is too long", "notification.show(('x'):rep(1001))", "can each have 1000 bytes" },
 };
@@ -147,7 +167,24 @@ static const Script NOTHING[] = {
     { "nor notifications", "notification.show('x')", "needs the capability 'notification.show'" },
 };
 
+// 16 MB that really go to the disk
+static int l_write(lua_State *L) {
+    constexpr DWORD SIZE = 16 << 20;
+    wchar_t         folder[MAX_PATH], path[MAX_PATH] = L"";
+    DWORD           done  = 0;
+    void           *block = VirtualAlloc(nullptr, SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    GetTempPathW(MAX_PATH, folder);
+    GetTempFileNameW(folder, L"lun", 0, path);
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    WriteFile(file, block, SIZE, &done, nullptr);
+    CloseHandle(file);
+    VirtualFree(block, 0, MEM_RELEASE);
+    return done == SIZE ? 0 : luaL_error(L, "nothing was written");
+}
+
 static void set_name(Running *running, const char *name) {
+    lua_register(host_state(running->host), "WRITE", l_write);
     lua_pushstring(host_state(running->host), name);
     lua_setglobal(host_state(running->host), "NAME");
 }
