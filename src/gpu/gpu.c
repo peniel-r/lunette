@@ -25,6 +25,7 @@ struct Picture {
     uint32_t        width, height;
     int             users;
     bool            is_smooth;
+    uint64_t        version;
 };
 
 // What picture_write has given out since the last frame
@@ -205,6 +206,18 @@ void picture_release(Picture *picture) {
     free(picture);
 }
 
+uint32_t picture_width(const Picture *picture) {
+    return picture->width;
+}
+
+uint32_t picture_height(const Picture *picture) {
+    return picture->height;
+}
+
+uint64_t picture_version(const Picture *picture) {
+    return picture->version;
+}
+
 bool picture_is_lost(const Picture *picture) {
     return picture->gpu == nullptr;
 }
@@ -290,6 +303,7 @@ uint8_t *picture_write(Picture *picture, uint32_t x, uint32_t y, uint32_t width,
     uint8_t *memory             = room->mapped + room->used;
     room->used += (uint32_t)needed;
     *pitch = (size_t)row * 4;
+    picture->version++;
     return memory;
 }
 

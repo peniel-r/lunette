@@ -32,8 +32,7 @@ static IDXGIAdapter1 *find_adapter(void) {
     return adapter;
 }
 
-static DWORD WINAPI load(void *user) {
-    Driver *driver         = user;
+static void open(Driver *driver) {
     driver->library        = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     CreateDevice   create  = driver->library != nullptr
                                  ? (CreateDevice)(void *)GetProcAddress(driver->library, "D3D12CreateDevice")
@@ -43,8 +42,21 @@ static DWORD WINAPI load(void *user) {
         create((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0, &DEVICE_ID, (void **)&driver->device);
         IDXGIAdapter1_Release(adapter);
     }
+}
+
+static DWORD WINAPI load(void *user) {
+    Driver *driver = user;
+    open(driver);
     PostMessageW(driver->target, driver->message, 0, (LPARAM)driver);
     return 0;
+}
+
+Driver *driver_open(void) {
+    Driver *driver = calloc(1, sizeof(*driver));
+    if (driver != nullptr) {
+        open(driver);
+    }
+    return driver;
 }
 
 Driver *driver_load(HWND target, UINT message) {
@@ -65,8 +77,10 @@ void driver_release(Driver *driver) {
     if (driver == nullptr) {
         return;
     }
-    WaitForSingleObject(driver->thread, INFINITE);
-    CloseHandle(driver->thread);
+    if (driver->thread != nullptr) {
+        WaitForSingleObject(driver->thread, INFINITE);
+        CloseHandle(driver->thread);
+    }
     if (driver->device != nullptr) {
         ID3D12Device_Release(driver->device);
     }

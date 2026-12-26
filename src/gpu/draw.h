@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
     PixelBox clip;
     Picture *picture;      // Held until the frame after the next. nullptr for shapes
+    uint64_t version;      // Of the picture. 0 for texts, whose places never get another one
     uint32_t first, count; // Indices
 } Batch;
 
@@ -70,6 +71,9 @@ bool draw_line(Draw *draw, const double ends[static 4], double width, uint32_t c
 float draw_scale_of(const Draw *draw);
 // One that was found for draw_scale_of. A color of its own stays
 bool draw_text(Draw *draw, const Glyph *glyph, double x, double y, uint32_t color, const char **reason);
+// `from`: the part of it, in its pixels. The color multiplies with its own ones, so white leaves them
+bool draw_picture(Draw *draw, Picture *picture, const double from[static 4], const double box[static 4], uint32_t color,
+                  const char **reason);
 // x and y of each point. At most POLYGON_MAX
 bool draw_polygon(Draw *draw, const double *points, size_t count, uint32_t color, const char **reason);
 

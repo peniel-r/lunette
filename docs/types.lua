@@ -172,7 +172,7 @@ function fs.copy(from, to) end
 ---@return Error? error
 function fs.path(path) end
 
----What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
+---Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
 gpu = {}
 
 ---@class Painter
@@ -181,12 +181,58 @@ local Painter = {}
 ---Closes it. Closing it again does nothing.
 function Painter:close() end
 
+---@class Picture
+local Picture = {}
+
+---Closes it. Closing it again does nothing.
+function Picture:close() end
+
+---`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are multiplied with `color`.
+---@class PictureOptions
+---@field from? number[]
+---@field color? string
+
 ---The height of a line is a little more than `size`, which is 16 if nothing else is said. `align` is `left`, `center` or `right`: which part of the text comes to `x`. `width` breaks lines that are longer.
 ---@class TextOptions
 ---@field size? number
 ---@field bold? boolean
 ---@field align? string
 ---@field width? number
+
+---Reads a PNG or JPEG file. Paths and the capability `fs.read` are as in `fs`. A picture that is drawn larger is smooth, unless `smooth` is false, for pixel art.
+---@async
+---@param path string
+---@param smooth? boolean
+---@return Picture?
+---@return Error? error
+function gpu.load_picture(path, smooth) end
+
+---Creates an empty picture, to `write` into.
+---@async
+---@param width integer
+---@param height integer
+---@param smooth? boolean
+---@return Picture?
+---@return Error? error
+function gpu.picture(width, height, smooth) end
+
+---Gives its width and height in pixels.
+---@return number[]
+function Picture:size() end
+
+---Copies pixels from a buffer of `u8` into the picture or a part of it, from the top row to the bottom: red, green, blue and alpha, each 0 to 255.
+---@param from Buffer
+---@param x? integer
+---@param y? integer
+---@param width? integer
+---@param height? integer
+---@return true?
+---@return Error? error
+function Picture:write(from, x, y, width, height) end
+
+---Whether it has to be loaded again, because Windows has started the graphics card again, for example after an update of the driver. Until then, nothing is drawn for it.
+---@return boolean
+function Picture:is_lost() end
 
 ---Gives the width and the height of the canvas.
 ---@return number[]
@@ -254,6 +300,15 @@ function Painter:line(x1, y1, x2, y2, color, width) end
 ---@param points number[]
 ---@param color string
 function Painter:polygon(points, color) end
+
+---Draws a picture, in its own size if nothing else is said.
+---@param picture Picture
+---@param x number
+---@param y number
+---@param width? number
+---@param height? number
+---@param options? PictureOptions
+function Painter:picture(picture, x, y, width, height, options) end
 
 ---Writes a text below `y`. One that stays the same costs as little as a rectangle.
 ---@param text string

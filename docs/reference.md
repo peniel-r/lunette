@@ -118,7 +118,27 @@ A file or folder. `modified` is in seconds since 1970, as `time.unix`.
 
 ## gpu
 
-What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
+Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
+
+### `gpu.load_picture(path: string, smooth?: boolean)` → `Picture`, or `nil` and an error
+
+Reads a PNG or JPEG file. Paths and the capability `fs.read` are as in `fs`. A picture that is drawn larger is smooth, unless `smooth` is false, for pixel art. Waits.
+
+### `gpu.picture(width: integer, height: integer, smooth?: boolean)` → `Picture`, or `nil` and an error
+
+Creates an empty picture, to `write` into. Waits.
+
+### `Picture:size()` → `number[]`
+
+Gives its width and height in pixels.
+
+### `Picture:write(from: Buffer, x?: integer, y?: integer, width?: integer, height?: integer)` → `true`, or `nil` and an error
+
+Copies pixels from a buffer of `u8` into the picture or a part of it, from the top row to the bottom: red, green, blue and alpha, each 0 to 255.
+
+### `Picture:is_lost()` → `boolean`
+
+Whether it has to be loaded again, because Windows has started the graphics card again, for example after an update of the driver. Until then, nothing is drawn for it.
 
 ### `Painter:size()` → `number[]`
 
@@ -168,6 +188,10 @@ Draws a line, 1 wide if nothing else is said.
 
 Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on.
 
+### `Painter:picture(picture: Picture, x: number, y: number, width?: number, height?: number, options?: PictureOptions)`
+
+Draws a picture, in its own size if nothing else is said.
+
 ### `Painter:text(text: string, x: number, y: number, color: string, options?: TextOptions)`
 
 Writes a text below `y`. One that stays the same costs as little as a rectangle.
@@ -175,6 +199,13 @@ Writes a text below `y`. One that stays the same costs as little as a rectangle.
 ### `Painter:text_size(text: string, options?: TextOptions)` → `number[]`
 
 Gives the width and the height that a text needs.
+
+### PictureOptions
+
+`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are multiplied with `color`.
+
+- `from?: number[]`
+- `color?: string`
 
 ### TextOptions
 

@@ -289,7 +289,8 @@ typedef struct {
 } Room;
 
 // The caller fills all of it
-static bool take_room(Draw *draw, Picture *picture, size_t vertices, size_t indices, Room *room, const char **reason) {
+static bool take_room(Draw *draw, Picture *picture, uint64_t version, size_t vertices, size_t indices, Room *room,
+                      const char **reason) {
     Record *record = &draw->records[draw->current];
     if (record->vertices.count + vertices > DRAW_VERTEX_MAX) {
         return refuse(reason, "there is too much in this frame");
@@ -301,10 +302,11 @@ static bool take_room(Draw *draw, Picture *picture, size_t vertices, size_t indi
     }
     const PixelBox *clip  = &state_of(draw)->clip;
     Batch          *batch = (Batch *)record->batches.items + record->batches.count;
-    if (record->batches.count == 0 || batch[-1].picture != picture ||
+    if (record->batches.count == 0 || batch[-1].picture != picture || batch[-1].version != version ||
         memcmp(&batch[-1].clip, clip, sizeof(*clip)) != 0) {
         *batch         = (Batch){ .clip = *clip, .first = (uint32_t)record->indices.count };
         batch->picture = picture != nullptr ? picture_hold(picture) : nullptr;
+        batch->version = version;
         record->batches.count++;
     } else {
         batch--;
@@ -341,7 +343,21 @@ typedef struct {
     double radius, line;
 } Shape;
 
-static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, uint32_t color, const char **reason) {
+static double mix(double a, double b, double t) {
+    return a + (b - a) * t;
+}
+
+// The whole picture, or none
+typedef struct {
+    Picture *picture;
+    uint64_t version;
+    double   part[4]; // 0 to 1: left, top, right, bottom
+} Paint;
+
+static const Paint PLAIN = { .part = { 0, 0, 1, 1 } };
+
+static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, const Paint *paint, uint32_t color,
+                       const char **reason) {
     const State *state = state_of(draw);
     double       wide = hypot(m->a, m->b), high = hypot(m->c, m->d); // Pixels for each unit in both directions
     Room         room;
@@ -349,7 +365,7 @@ static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, uint32_t
         fabs(m->a * m->d - m->b * m->c) < 1e-9 * wide * high) {
         return true;
     }
-    if (!take_room(draw, nullptr, 4, 6, &room, reason)) {
+    if (!take_room(draw, paint->picture, paint->version, 4, 6, &room, reason)) {
         return false;
     }
     double x = shape->half_width + 1 / wide, y = shape->half_height + 1 / high; // One more pixel for the smooth edge
@@ -362,8 +378,8 @@ static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, uint32_t
             .half     = { (float)shape->half_width, (float)shape->half_height },
             .radius   = (float)fmin(shape->radius, fmin(shape->half_width, shape->half_height)),
             .line     = (float)shape->line,
-            .part     = { (float)(0.5 + place[0] / shape->half_width / 2),
-                          (float)(0.5 + place[1] / shape->half_height / 2) },
+            .part     = { (float)mix(paint->part[0], paint->part[2], 0.5 + place[0] / shape->half_width / 2),
+                          (float)mix(paint->part[1], paint->part[3], 0.5 + place[1] / shape->half_height / 2) },
         };
         set_color(&room.vertices[i], color, state->alpha);
     }
@@ -377,7 +393,7 @@ bool draw_rect(Draw *draw, const double box[static 4], double radius, double lin
         return false;
     }
     Shape shape = { box[0] + box[2] / 2, box[1] + box[3] / 2, box[2] / 2, box[3] / 2, radius, line };
-    return draw_shape(draw, &state_of(draw)->matrix, &shape, color, reason);
+    return draw_shape(draw, &state_of(draw)->matrix, &shape, &PLAIN, color, reason);
 }
 
 bool draw_circle(Draw *draw, double x, double y, double radius, double line, uint32_t color, const char **reason) {
@@ -385,7 +401,7 @@ bool draw_circle(Draw *draw, double x, double y, double radius, double line, uin
         return false;
     }
     Shape shape = { x, y, radius, radius, radius, line };
-    return draw_shape(draw, &state_of(draw)->matrix, &shape, color, reason);
+    return draw_shape(draw, &state_of(draw)->matrix, &shape, &PLAIN, color, reason);
 }
 
 // A rectangle whose own x axis goes along the line
@@ -402,7 +418,7 @@ bool draw_line(Draw *draw, const double ends[static 4], double width, uint32_t c
     m.x         = middle[0];
     m.y         = middle[1];
     Shape shape = { .half_width = length / 2, .half_height = width / 2 };
-    return draw_shape(draw, &m, &shape, color, reason);
+    return draw_shape(draw, &m, &shape, &PLAIN, color, reason);
 }
 
 // ---- Text
@@ -412,9 +428,10 @@ float draw_scale_of(const Draw *draw) {
     return (float)fmax(hypot(m->a, m->b), hypot(m->c, m->d));
 }
 
-static bool draw_piece(Draw *draw, const Matrix *m, const Piece *piece, uint32_t color, const char **reason) {
+static bool draw_piece(Draw *draw, const Matrix *m, const Piece *piece, uint64_t version, uint32_t color,
+                       const char **reason) {
     Room room;
-    if (!take_room(draw, piece->picture, 4, 6, &room, reason)) {
+    if (!take_room(draw, piece->picture, version, 4, 6, &room, reason)) {
         return false;
     }
     for (int i = 0; i < 4; i++) {
@@ -450,11 +467,41 @@ bool draw_text(Draw *draw, const Glyph *glyph, double x, double y, uint32_t colo
         m = (Matrix){ 1, 0, 0, 1, round(m.x), round(m.y) };
     }
     for (size_t i = 0; i < glyph->count; i++) {
-        if (!draw_piece(draw, &m, &glyph->pieces[i], glyph->has_color ? 0xFFFFFFFF : color, reason)) {
+        if (!draw_piece(draw, &m, &glyph->pieces[i], 0, glyph->has_color ? 0xFFFFFFFF : color, reason)) {
             return false;
         }
     }
     return true;
+}
+
+// ---- Pictures
+
+bool draw_picture(Draw *draw, Picture *picture, const double from[static 4], const double box[static 4], uint32_t color,
+                  const char **reason) {
+    const Matrix *m     = &state_of(draw)->matrix;
+    double        width = picture_width(picture), height = picture_height(picture);
+    if (!are_places(box, 2, reason) || !are_sizes(box + 2, 2, reason)) {
+        return false;
+    }
+    if (!(from[0] >= 0 && from[1] >= 0 && from[2] >= 0 && from[3] >= 0 && from[0] + from[2] <= width &&
+          from[1] + from[3] <= height)) {
+        return refuse(reason, "this part is not inside of the picture");
+    }
+    if (is_clip_empty(state_of(draw)) || box[2] == 0 || box[3] == 0 || picture_is_lost(picture)) {
+        return true;
+    }
+    uint64_t version = picture_version(picture);
+    double   part[]  = { from[0] / width, from[1] / height, (from[0] + from[2]) / width, (from[1] + from[3]) / height };
+    if (fabs(m->b) < 1e-9 && fabs(m->c) < 1e-9) { // Upright ones have hard edges, so that tiles leave no gaps
+        Piece piece = {
+            picture,       (float)box[0], (float)box[1],
+            (float)box[2], (float)box[3], { (float)part[0], (float)part[1], (float)part[2], (float)part[3] }
+        };
+        return draw_piece(draw, m, &piece, version, color, reason);
+    }
+    Shape shape = { box[0] + box[2] / 2, box[1] + box[3] / 2, box[2] / 2, box[3] / 2, 0, 0 };
+    Paint paint = { picture, version, { part[0], part[1], part[2], part[3] } };
+    return draw_shape(draw, m, &shape, &paint, color, reason);
 }
 
 // ---- Polygons
@@ -519,7 +566,7 @@ static bool add_polygon(Draw *draw, const Polygon *polygon, uint32_t color, cons
     if (triangles == 0) {
         return true;
     }
-    if (!take_room(draw, nullptr, 2 * (size_t)count, triangles + 6 * (size_t)count, &room, reason)) {
+    if (!take_room(draw, nullptr, 0, 2 * (size_t)count, triangles + 6 * (size_t)count, &room, reason)) {
         return false;
     }
     for (uint32_t i = 0; i < count; i++) {

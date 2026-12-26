@@ -7,6 +7,8 @@
 
 typedef struct Driver Driver;
 
+// Waits until it is loaded. nullptr without memory
+[[nodiscard]] Driver *driver_open(void);
 // Posts the message when it is there, or when there is none. nullptr without memory or a thread
 [[nodiscard]] Driver *driver_load(HWND target, UINT message);
 void                  driver_release(Driver *driver); // Waits for the thread. nullptr is fine

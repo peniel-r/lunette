@@ -1,14 +1,16 @@
 // What scripts draw with on a canvas
 #include "base/color.h"
 #include "gpu/draw.h"
+#include "modules/buffer.h"
+#include "modules/fs.h"
 #include "modules/modules.h"
+#include "gpu/decode.h"
+#include "gpu/driver.h"
 #include "ui/ui.h"
 #include "gpu/gpu.h"
 #include "base/wide.h"
 
 #include <math.h>
-
-static const ObjectType *const TYPES[] = { &PAINTER_TYPE, nullptr };
 
 static Draw *self(const Call *call) {
     return call->arguments[0].object;
@@ -218,7 +220,188 @@ static CallStatus painter_text_size(Call *call) {
     return return_numbers(call, size, 2);
 }
 
+// ---- Pictures
+
+static void drop_picture(void *picture) {
+    picture_release(picture); // A frame that shows it has it still
+}
+
+static const ObjectType PICTURE = { .name = "Picture", .destroy = drop_picture };
+
+typedef struct {
+    FsJob    file;
+    bool     has_file, is_smooth;
+    uint32_t width, height;
+    Pixels   pixels;
+    Driver  *driver; // Keeps it loaded until the GPU is there, if this app has not used it yet
+} PictureJob;
+
+static void picture_work(Job *base) {
+    constexpr size_t FILE_MOST = 64 << 20;
+    PictureJob      *job       = (PictureJob *)base;
+    if (job->has_file) {
+        if (!fs_job_read(&job->file, FILE_MOST) ||
+            !pixels_decode(base->app, base->block, job->file.length, &job->pixels, &base->error)) {
+            return;
+        }
+        job->width  = job->pixels.width;
+        job->height = job->pixels.height;
+    }
+    job->driver = driver_open();
+}
+
+static void clean_picture(Job *base) {
+    PictureJob *job = (PictureJob *)base;
+    pixels_free(base->app, &job->pixels);
+    driver_release(job->driver);
+}
+
+// Empty if `pixels` has none
+static CallStatus return_picture(Call *call, uint32_t width, uint32_t height, bool is_smooth, const Pixels *pixels) {
+    Ui *ui = ui_of(call->app);
+    if (ui->gpu == nullptr) {
+        ui->gpu = gpu_create(&call->error);
+    }
+    if (ui->gpu == nullptr) {
+        return CALL_FAILED;
+    }
+    size_t   pitch, row = (size_t)width * 4;
+    Picture *picture = picture_create(ui->gpu, call->app, width, height, is_smooth);
+    uint8_t *to      = picture != nullptr ? picture_write(picture, 0, 0, width, height, &pitch) : nullptr;
+    if (to == nullptr) {
+        picture_release(picture);
+        return call_fail(call, "no_memory", "create", "no memory for a picture of %u x %u", width, height);
+    }
+    for (uint32_t y = 0; y < height; y++, to += pitch) {
+        if (pixels->data != nullptr) {
+            memcpy(to, pixels->data + row * y, row);
+        } else {
+            memset(to, 0, row);
+        }
+    }
+    return call_return_object(call, &PICTURE, picture);
+}
+
+static CallStatus finish_picture(Job *base, Call *call) {
+    PictureJob *job = (PictureJob *)base;
+    return return_picture(call, job->width, job->height, job->is_smooth, &job->pixels);
+}
+
+static CallStatus start_picture(Call *call, const PictureJob *what) {
+    PictureJob *job =
+        fs_job_create(call, sizeof(*job), what->has_file ? call->arguments[0].text : (Text){}, picture_work);
+    if (job != nullptr) {
+        job->has_file        = what->has_file;
+        job->is_smooth       = what->is_smooth;
+        job->width           = what->width;
+        job->height          = what->height;
+        job->file.job.finish = finish_picture;
+        job->file.job.clean  = clean_picture;
+    }
+    return job_start(call, job != nullptr ? &job->file.job : nullptr);
+}
+
+static bool is_smooth(const Value *value) {
+    return value->kind != VALUE_BOOLEAN || value->boolean;
+}
+
+static CallStatus gpu_load_picture(Call *call) {
+    return start_picture(call, &(PictureJob){ .has_file = true, .is_smooth = is_smooth(&call->arguments[1]) });
+}
+
+static CallStatus gpu_picture(Call *call) {
+    int64_t width = call->arguments[0].integer, height = call->arguments[1].integer;
+    if (width < 1 || height < 1 || width > PICTURE_MAX || height > PICTURE_MAX) {
+        return call_misuse(call, "a picture has 1 to 16,384 pixels on each side");
+    }
+    PictureJob job = { .width     = (uint32_t)width,
+                       .height    = (uint32_t)height,
+                       .is_smooth = is_smooth(&call->arguments[2]) };
+    return ui_of(call->app)->gpu != nullptr ? return_picture(call, job.width, job.height, job.is_smooth, &job.pixels)
+                                            : start_picture(call, &job);
+}
+
+static CallStatus picture_size(Call *call) {
+    const Picture *picture = call->arguments[0].object;
+    return return_numbers(call, (double[]){ picture_width(picture), picture_height(picture) }, 2);
+}
+
+static CallStatus picture_lost(Call *call) {
+    call->result = value_boolean(picture_is_lost(call->arguments[0].object));
+    return CALL_OK;
+}
+
+static int64_t integer_or(const Value *value, int64_t otherwise) {
+    return value->kind == VALUE_INTEGER ? value->integer : otherwise;
+}
+
+static CallStatus picture_write_pixels(Call *call) {
+    const Value   *arguments = call->arguments;
+    Picture       *picture   = arguments[0].object;
+    int64_t        all_width = picture_width(picture), all_height = picture_height(picture);
+    int64_t        x = integer_or(&arguments[2], 0), y = integer_or(&arguments[3], 0);
+    int64_t        width = integer_or(&arguments[4], all_width - x), height = integer_or(&arguments[5], all_height - y);
+    const uint8_t *from;
+    size_t         size, pitch;
+    if (!buffer_bytes_of(arguments[1].object, &from, &size)) {
+        return call_misuse(call, "the buffer must be of u8");
+    }
+    if (x < 0 || y < 0 || x > all_width || y > all_height || width < 1 || height < 1 || width > all_width - x ||
+        height > all_height - y) {
+        return call_misuse(call, "this part is not inside of the picture");
+    }
+    if (size != (size_t)width * (size_t)height * 4) {
+        return call_misuse(call, "%lld x %lld pixels need %lld numbers, not %zu", (long long)width, (long long)height,
+                           (long long)(width * height * 4), size);
+    }
+    if (picture_is_lost(picture)) {
+        return call_fail(call, "lost", "write", "the picture was lost with the graphics device");
+    }
+    uint8_t *to = picture_write(picture, (uint32_t)x, (uint32_t)y, (uint32_t)width, (uint32_t)height, &pitch);
+    if (to == nullptr) {
+        return call_fail(call, "no_memory", "write", "no memory for %zu bytes", size);
+    }
+    for (int64_t row = 0; row < height; row++, to += pitch) {
+        for (int64_t i = 0; i < width * 4; i += 4, from += 4) {
+            uint32_t alpha = from[3];
+            to[i]          = (uint8_t)((from[0] * alpha + 127) / 255);
+            to[i + 1]      = (uint8_t)((from[1] * alpha + 127) / 255);
+            to[i + 2]      = (uint8_t)((from[2] * alpha + 127) / 255);
+            to[i + 3]      = (uint8_t)alpha;
+        }
+    }
+    return CALL_OK;
+}
+
+static CallStatus painter_picture(Call *call) {
+    enum { FROM, COLOR };
+    static const Value NOTHING[2] = {};
+    const Value       *arguments  = call->arguments;
+    const Value       *options    = arguments[6].kind == VALUE_RECORD ? arguments[6].list.items : NOTHING;
+    Picture           *picture    = arguments[1].object;
+    uint32_t           color      = 0xFFFFFFFF;
+    const char        *reason     = COLOR_REASON;
+    double             from[4]    = { 0, 0, picture_width(picture), picture_height(picture) };
+    if (options[FROM].kind == VALUE_LIST) {
+        if (options[FROM].list.count != 4) {
+            return call_misuse(call, "from has four numbers: x, y, width and height");
+        }
+        for (int i = 0; i < 4; i++) {
+            from[i] = options[FROM].list.items[i].number;
+        }
+    }
+    double box[4] = { arguments[2].number, arguments[3].number, number_or(&arguments[4], from[2]),
+                      number_or(&arguments[5], from[3]) };
+    return done(call,
+                (options[COLOR].kind != VALUE_TEXT || color_read(options[COLOR].text, &color)) &&
+                    draw_picture(self(call), picture, from, box, color, &reason),
+                reason);
+}
+
 static const RecordType RECORDS[] = {
+    { "PictureOptions", "from?: number[], color?: string",
+      "`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are "
+      "multiplied with `color`." },
     { "TextOptions", "size?: number, bold?: boolean, align?: string, width?: number",
       "The height of a line is a little more than `size`, which is 16 if nothing else is said. `align` is `left`, "
       "`center` or `right`: which part of the text comes to `x`. `width` breaks lines that are longer." },
@@ -226,6 +409,19 @@ static const RecordType RECORDS[] = {
 };
 
 static const Function FUNCTIONS[] = {
+    { "load_picture", gpu_load_picture, "path: string, smooth?: boolean", "later Picture | error", nullptr,
+      "Reads a PNG or JPEG file. Paths and the capability `fs.read` are as in `fs`. A picture that is drawn larger is "
+      "smooth, unless `smooth` is false, for pixel art." },
+    { "picture", gpu_picture, "width: integer, height: integer, smooth?: boolean", "later Picture | error", nullptr,
+      "Creates an empty picture, to `write` into." },
+    { "Picture:size", picture_size, "", "number[]", nullptr, "Gives its width and height in pixels." },
+    { "Picture:write", picture_write_pixels,
+      "from: Buffer, x?: integer, y?: integer, width?: integer, height?: integer", "error", nullptr,
+      "Copies pixels from a buffer of `u8` into the picture or a part of it, from the top row to the bottom: red, "
+      "green, blue and alpha, each 0 to 255." },
+    { "Picture:is_lost", picture_lost, "", "boolean", nullptr,
+      "Whether it has to be loaded again, because Windows has started the graphics card again, for example after an "
+      "update of the driver. Until then, nothing is drawn for it." },
     { "Painter:size", painter_size, "", "number[]", nullptr, "Gives the width and the height of the canvas." },
     { "Painter:push", painter_push, "", "", nullptr,
       "Remembers the place, `alpha` and the clip, until `pop`. At most 64 in each other." },
@@ -248,6 +444,9 @@ static const Function FUNCTIONS[] = {
       nullptr, "Draws a line, 1 wide if nothing else is said." },
     { "Painter:polygon", painter_polygon, "points: number[], color: string", "", nullptr,
       "Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on." },
+    { "Painter:picture", painter_picture,
+      "picture: Picture, x: number, y: number, width?: number, height?: number, options?: PictureOptions", "", nullptr,
+      "Draws a picture, in its own size if nothing else is said." },
     { "Painter:text", painter_text, "text: string, x: number, y: number, color: string, options?: TextOptions", "",
       nullptr, "Writes a text below `y`. One that stays the same costs as little as a rectangle." },
     { "Painter:text_size", painter_text_size, "text: string, options?: TextOptions", "number[]", nullptr,
@@ -255,11 +454,13 @@ static const Function FUNCTIONS[] = {
 };
 
 const Module GPU_MODULE = {
-    .name    = "gpu",
-    .help    = "What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, "
-               "colors like `\"#1e90ff\"`, or `\"#1e90ff80\"` to let half through.",
-    .types   = TYPES,
-    .records = RECORDS,
+    .name = "gpu",
+    .help = "Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of "
+            "1/96 inch, "
+            "colors like `\"#1e90ff\"`, or `\"#1e90ff80\"` to let half through.",
+    .types          = (const ObjectType *const[]){ &PAINTER_TYPE, &PICTURE, nullptr },
+    .uses           = (const ObjectType *const[]){ &BUFFER_TYPE, nullptr },
+    .records        = RECORDS,
     .functions      = FUNCTIONS,
     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
 };

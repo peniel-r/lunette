@@ -26,7 +26,10 @@ typedef struct {
 // One user: the caller. Its memory counts for `app`, unless that is nullptr. nullptr: there is not enough
 [[nodiscard]] Picture *picture_create(Gpu *gpu, App *app, uint32_t width, uint32_t height, bool smooth);
 Picture               *picture_hold(Picture *picture);
-void                   picture_release(Picture *picture);       // nullptr is fine
+void                   picture_release(Picture *picture); // nullptr is fine
+uint32_t               picture_width(const Picture *picture);
+uint32_t               picture_height(const Picture *picture);
+uint64_t               picture_version(const Picture *picture); // Another one after each picture_write
 bool                   picture_is_lost(const Picture *picture); // With its device. It draws nothing then
 
 // Memory of the GPU for this part, which must be inside of the picture: red, green, blue and alpha, which has to be in

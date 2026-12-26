@@ -1,7 +1,6 @@
+#include "modules/fs.h"
 #include "base/wide.h"
-#include "kernel/job.h"
 #include "modules/modules.h"
-#include "platform/path.h"
 
 #include <windows.h>
 
@@ -13,14 +12,6 @@ constexpr DWORD  PIECE       = 4 << 20; // Between two looks at whether somebody
 constexpr int    PARENTS_MAX = 64;
 
 static const char READ[] = "fs.read", WRITE[] = "fs.write";
-
-typedef struct {
-    Job          job;
-    PathBase     base;
-    const Grant *read, *write;
-    Text         path, to; // As the app wrote them
-    size_t       length;   // Of the text to write, which is the block
-} FsJob;
 
 // ---- What the app may reach. The path is checked twice: before anything is opened, so that nobody learns whether a
 // file outside exists, and on what was opened, because links can lead anywhere
@@ -182,20 +173,20 @@ static bool enter(FsJob *job, Text path, Place *place) {
 
 // ---- Work
 
-static void read_work(Job *base) {
-    FsJob   *job = (FsJob *)base;
+bool fs_job_read(FsJob *job, size_t most) {
+    Job     *base = &job->job;
     wchar_t *real;
     HANDLE   file = open_existing(job, job->path, GENERIC_READ, READ, &real);
     if (file == INVALID_HANDLE_VALUE) {
-        return;
+        return false;
     }
     FILE_STANDARD_INFO info = {};
     bool               ok   = GetFileInformationByHandleEx(file, FileStandardInfo, &info, sizeof(info)) ||
                               fail_path(job, "read", job->path, GetLastError());
     if (ok && info.Directory) {
         ok = job_fail(base, "invalid", "read", "%s is a folder", job->path.data);
-    } else if (ok && (uint64_t)info.EndOfFile.QuadPart > FILE_MAX) {
-        ok = job_fail(base, "too_large", "read", "%s is larger than %zu MB", job->path.data, FILE_MAX >> 20);
+    } else if (ok && (uint64_t)info.EndOfFile.QuadPart > most) {
+        ok = job_fail(base, "too_large", "read", "%s is larger than %zu MB", job->path.data, most >> 20);
     }
     size_t size = (size_t)info.EndOfFile.QuadPart, done = 0;
     DWORD  count = 1;
@@ -207,7 +198,13 @@ static void read_work(Job *base) {
         done += count;
     }
     CloseHandle(file);
-    base->result = ok ? job_take_block(base, done) : (Value){};
+    job->length = done;
+    return ok;
+}
+
+static void read_work(Job *base) {
+    FsJob *job   = (FsJob *)base;
+    base->result = fs_job_read(job, FILE_MAX) ? job_take_block(base, job->length) : (Value){};
 }
 
 static bool write_all(FsJob *job, HANDLE file) {
@@ -506,15 +503,19 @@ static PathBase base_of(const App *app) {
     return (PathBase){ .app_name = app->package->name, .app_folder = app->package->folder };
 }
 
-static FsJob *create(Call *call, void (*work)(Job *)) {
-    FsJob *job = job_create(call, sizeof(*job), work);
+void *fs_job_create(Call *call, size_t size, Text path, void (*work)(Job *)) {
+    FsJob *job = job_create(call, size, work);
     if (job != nullptr) {
         job->base  = base_of(call->app);
         job->read  = app_grant(call->app, READ);
         job->write = app_grant(call->app, WRITE);
-        job->path  = job_copy(&job->job, call->arguments[0].text);
+        job->path  = job_copy(&job->job, path);
     }
     return job;
+}
+
+static FsJob *create(Call *call, void (*work)(Job *)) {
+    return fs_job_create(call, sizeof(FsJob), call->arguments[0].text, work);
 }
 
 static CallStatus start(Call *call, FsJob *job) {

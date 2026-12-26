@@ -1,3 +1,4 @@
+#include "modules/buffer.h"
 #include "modules/modules.h"
 
 #include <stdckdint.h>
@@ -33,7 +34,14 @@ static void destroy(void *object) {
     app_free(buffer->app, buffer, sizeof(*buffer));
 }
 
-static const ObjectType BUFFER = { .name = "Buffer", .destroy = destroy };
+const ObjectType BUFFER_TYPE = { .name = "Buffer", .destroy = destroy };
+
+bool buffer_bytes_of(const void *object, const uint8_t **bytes, size_t *size) {
+    const Buffer *buffer = object;
+    *bytes               = buffer->data;
+    *size                = buffer->count;
+    return buffer->kind == ELEMENT_U8;
+}
 
 static CallStatus buffer_new(Call *call) {
     Text    name  = call->arguments[0].text;
@@ -60,7 +68,7 @@ static CallStatus buffer_new(Call *call) {
         app_free(call->app, buffer, sizeof(*buffer));
         return call_fail(call, "no_memory", "create", "no memory for %lld elements", (long long)count);
     }
-    return call_return_object(call, &BUFFER, buffer);
+    return call_return_object(call, &BUFFER_TYPE, buffer);
 }
 
 static CallStatus check_index(Call *call, const Buffer *buffer, int64_t index) {
@@ -192,7 +200,7 @@ static const Function FUNCTIONS[] = {
 const Module BUFFER_MODULE = {
     .name           = "buffer",
     .help           = "Memory outside of Lua, for pixels, samples and vertices.",
-    .types          = (const ObjectType *const[]){ &BUFFER, nullptr },
+    .types          = (const ObjectType *const[]){ &BUFFER_TYPE, nullptr },
     .functions      = FUNCTIONS,
     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
 };

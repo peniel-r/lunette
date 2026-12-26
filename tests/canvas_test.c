@@ -171,6 +171,38 @@ static const Module TEST_MODULE = { .name           = "test",
     "local function until_true(f) local t = time.now() while not f() do time.sleep(0.005)\n"                           \
     "if time.now() - t > 5 then error('it takes too long', 2) end end end\n"
 
+// Lua that makes PNG files, without compression
+#define PNG                                                                                                            \
+    "local function crc(s) local c = 0xffffffff for i = 1, #s do c = c ~ s:byte(i) for _ = 1, 8 do\n"                  \
+    "c = c & 1 == 1 and c >> 1 ~ 0xedb88320 or c >> 1 end end return c ~ 0xffffffff end\n"                             \
+    "local function chunk(kind, data) return string.pack('>I4', #data) .. kind .. data .. string.pack('>I4', "         \
+    "crc(kind "                                                                                                        \
+    ".. data)) end\n"                                                                                                  \
+    "local function png(width, height, rows, claimed) local a, b = 1, 0 for i = 1, #rows do a = (a + rows:byte(i)) % " \
+    "65521 b = (b + a) % 65521 end\n"                                                                                  \
+    "return '\\x89PNG\\r\\n\\x1a\\n' .. chunk('IHDR', string.pack('>I4I4BBBBB', width, height, 8, 6, 0, 0, 0)) .. "    \
+    "chunk('IDAT', '\\x78\\x01\\x01' .. string.pack('<I2I2', #rows, ~#rows & 0xffff) .. rows .. string.pack('>I4', b " \
+    "<< "                                                                                                              \
+    "16 | a)) .. chunk('IEND', '') end\n"                                                                              \
+    "local FOUR = png(2, 2, '\\0\\xff\\0\\0\\xff\\0\\xff\\0\\xff\\0\\0\\0\\xff\\xff\\xff\\xff\\xff\\x80')\n"
+#define JPEG "local JPEG = ('" JPEG_HEX "'):gsub('..', function(h) return string.char(tonumber(h, 16)) end)\n"
+
+// 8 x 8 red pixels
+#define JPEG_HEX                                                                                                       \
+    "ffd8ffe000104a46494600010101006000600000ffdb0043000302020302020303030304030304050805050404050a070706"             \
+    "080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffdb004301030404050405"             \
+    "09050509140d0b0d141414141414141414141414141414141414141414141414141414141414141414141414141414141414"             \
+    "1414141414141414ffc00011080008000803012200021101031101ffc4001f00000105010101010101000000000000000001"             \
+    "02030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114"             \
+    "328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a53545556"             \
+    "5758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5"             \
+    "b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003"             \
+    "0101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102"             \
+    "031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35"             \
+    "363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495"             \
+    "969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9ea"             \
+    "f2f3f4f5f6f7f8f9faffda000c03010002110311003f00f9d28a28afc30ff54cffd9"
+
 static const Script SCRIPTS[] = {
     { "a canvas in a form with a button above it",
       PIXEL UNTIL
@@ -390,6 +422,99 @@ static const Script SCRIPTS[] = {
     { "an align that is none",
       "open { ui.canvas { on_frame = function(g) g:text('a', 0, 0, '#ffffff', { align = 'top' }) end } }",
       "align must be" },
+    { "a PNG file, without smoothing",
+      PNG PIXEL UNTIL
+      "assert(fs.write(ROOT .. 'in/four.png', FOUR)) local p, n = assert(gpu.load_picture(ROOT .. 'in/four.png', "
+      "false)), 0\n"
+      "same(p:size()[1], 2) same(p:size()[2], 2) local w = open { ui.canvas { width = 100, height = 100, background = "
+      "'#000000', on_frame = function(g)\n"
+      "g:picture(p, 0, 0, 40, 40) g:picture(p, 50, 0, 40, 40, { from = { 1, 0, 1, 1 }, color = '#808080' }) "
+      "g:picture(p, 50, 50) n = n + 1 end } }\n"
+      "until_true(function() return n > 1 end) same(pixel(1, 1), '#ff0000') same(pixel(19, 19), '#ff0000') "
+      "same(pixel(20, 19), '#00ff00')\n"
+      "same(pixel(19, 20), '#0000ff') same(pixel(39, 39), '#808080') same(pixel(40, 40), '#000000') same(pixel(51, 1), "
+      "'#008000')\n"
+      "same(pixel(89, 39), '#008000') same(pixel(50, 50), '#ff0000') same(pixel(51, 50), '#00ff00') same(pixel(52, "
+      "50), '#000000')\n"
+      "same(test.shown(), 1) w:close()",
+      nullptr },
+    { "a JPEG file, turned",
+      JPEG PIXEL UNTIL
+      "assert(fs.write(ROOT .. 'in/red.jpg', JPEG)) local p, n = assert(gpu.load_picture(ROOT .. 'in/red.jpg')), 0\n"
+      "local w = open { ui.canvas { width = 100, height = 100, background = '#000000', on_frame = function(g)\n"
+      "g:move(50, 50) g:rotate(45) g:picture(p, -20, -20, 40, 40) n = n + 1 end } } until_true(function() return n > 1 "
+      "end)\n"
+      "same(pixel(50, 26), '#fe0000') same(pixel(35, 35), '#000000') w:close()",
+      nullptr },
+    { "files that are no pictures",
+      PNG
+      "local function refused(what, code, ...) local p, e = gpu.load_picture(...) if p or e.code ~= code then "
+      "error(what .. ': ' .. tostring(e and e.code .. e.message), 2) end end\n"
+      "refused('a folder that is not granted', 'denied', ROOT .. 'out/x.png') refused('missing', 'not_found', ROOT "
+      ".. 'in/none.png')\n"
+      "local function try(data) assert(fs.write(ROOT .. 'in/x.png', data)) return gpu.load_picture(ROOT .. "
+      "'in/x.png') end\n"
+      "for _, data in ipairs { '', 'text', 'BM' .. ('x'):rep(100), 'GIF89a' .. ('x'):rep(100) } do local p, e = "
+      "try(data) assert(not p and e.code == 'invalid') end\n"
+      "local p, e = try(png(100000, 100000, 'x')) assert(not p and e.code == 'too_large', e and e.message)\n"
+      "p, e = try(png(16384, 16384, 'x')) assert(not p, 'more memory than there is')\n"
+      "for i = 1, #FOUR - 1, 10 do p, e = try(FOUR:sub(1, i)) assert(p or e.code == 'invalid', e and e.message) end",
+      nullptr },
+    { "damaged pictures",
+      PNG JPEG
+      "math.randomseed(7) local loaded, refused = 0, 0 for i = 1, 300 do local data = i % 2 == 0 and FOUR or "
+      "JPEG for _ = 1, math.random(4) do\n"
+      "local at = math.random(#data) data = data:sub(1, at - 1) .. string.char(math.random(0, 255)) .. "
+      "data:sub(at + 1) end\n"
+      "assert(fs.write(ROOT .. 'in/x', data)) local p, e = gpu.load_picture(ROOT .. 'in/x') if p then loaded = "
+      "loaded + 1 p:close() else refused = refused + 1 end end\n"
+      "assert(loaded > 10 and refused > 10, loaded .. ' ' .. refused)",
+      nullptr },
+    { "writing into a picture",
+      PIXEL UNTIL
+      "local p, b, n = assert(gpu.picture(4, 4, false)), buffer.new('u8', 16), 0 local w = open { ui.canvas { width = "
+      "100, height = 100, background = '#000000', on_frame = function(g)\n"
+      "g:picture(p, 0, 0, 40, 40) n = n + 1 end } } until_true(function() return n > 1 end) same(pixel(15, 15), "
+      "'#000000') same(test.shown(), 1)\n"
+      "for i = 1, 16, 4 do b:set(i, 255) b:set(i + 3, 128) end assert(p:write(b, 1, 1, 2, 2)) local a = n "
+      "until_true(function() return n > a + 1 end)\n"
+      "same(pixel(5, 5), '#000000') same(pixel(10, 10), '#800000') same(pixel(29, 29), '#800000') same(pixel(30, 30), "
+      "'#000000') same(test.shown(), 2) w:close()",
+      nullptr },
+    { "many writes without a frame",
+      "local p, b = assert(gpu.picture(512, 512)), buffer.new('u8', 512 * 512 * 4) b:fill(9) for _ = 1, 100 do "
+      "assert(p:write(b)) end local q, c = assert(gpu.picture(8, 8)), buffer.new('u8', 256)\n"
+      "for _ = 1, 2000 do assert(q:write(c)) end",
+      nullptr },
+    { "a picture that is closed in the frame that shows it",
+      PIXEL UNTIL
+      "local n, b = 0, buffer.new('u8', 4) b:fill(255) local w = open { ui.canvas { animated = false, background = "
+      "'#000000', on_frame = function(g)\n"
+      "local p = assert(gpu.picture(1, 1)) assert(p:write(b)) g:picture(p, 0, 0, 50, 50) p:close() collectgarbage() n "
+      "= n + 1 end } }\n"
+      "until_true(function() return n > 0 end) same(pixel(20, 20), '#ffffff') w:close()",
+      nullptr },
+    { "a closed picture is not drawn",
+      "local p = assert(gpu.picture(1, 1)) p:close() open { ui.canvas { on_frame = function(g) g:picture(p, 0, 0) end "
+      "} "
+      "}",
+      "it is closed" },
+    { "pictures are lost with the device",
+      UNTIL
+      "local p, n = assert(gpu.picture(1, 1)), 0 local w = open { ui.canvas { on_frame = function(g) g:picture(p, "
+      "0, 0) n = n + 1 end } } until_true(function() return n > 1 end)\n"
+      "same(p:is_lost(), false) test.lose() same(p:is_lost(), true) local ok, e = p:write(buffer.new('u8', 4)) "
+      "assert(not ok and e.code == 'lost') local a = n until_true(function() return n > a + 2 end)\n"
+      "p:close() w:close()",
+      nullptr },
+    { "a part outside of the picture",
+      "local p = assert(gpu.picture(4, 4)) open { ui.canvas { on_frame = function(g) g:picture(p, 0, 0, 9, 9, { from = "
+      "{ 2, 2, 3, 1 } }) end } }",
+      "not inside of the picture" },
+    { "a buffer of another kind", "gpu.picture(1, 1):write(buffer.new('f32', 4))", "must be of u8" },
+    { "a buffer of another size", "gpu.picture(2, 2):write(buffer.new('u8', 15))", "need 16 numbers, not 15" },
+    { "writing outside", "gpu.picture(2, 2):write(buffer.new('u8', 16), 1, 0, 2, 2)", "not inside of the picture" },
+    { "a size of a picture that is none", "gpu.picture(0, 4)", "1 to 16,384" },
     { "places that are none",
       "local w w = open { ui.canvas { on_frame = function(g) g:rect(0 / 0, 0, 1, 1, '#ffffff') end } }",
       "places and sizes must be between" },
@@ -420,9 +545,9 @@ static void check_failure(Running *running) {
 }
 
 int main(int argc, char **argv) {
-    static const Package       PACKAGE = { .name = "canvas-test" };
-    static const Module *const ALL[]   = { &ASYNC_MODULE, &GPU_MODULE, &TEST_MODULE, &TIME_MODULE, &UI_MODULE };
-    constexpr size_t           COUNT   = sizeof(SCRIPTS) / sizeof(SCRIPTS[0]);
+    static const Module *const ALL[] = { &ASYNC_MODULE, &BUFFER_MODULE, &FS_MODULE, &GPU_MODULE,
+                                         &TEST_MODULE,  &TIME_MODULE,   &UI_MODULE };
+    constexpr size_t           COUNT = sizeof(SCRIPTS) / sizeof(SCRIPTS[0]);
     static Script              all[COUNT];
     Running                    running;
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -432,8 +557,18 @@ int main(int argc, char **argv) {
     }
     CloseHandle(CreateThread(nullptr, 0, end_test, nullptr, 0, nullptr));
     add_prelude(SCRIPTS, all, COUNT);
-    if (running_start_with(&running, &PACKAGE, ALL, 5)) {
-        g_app = &running.app;
+    static char in[700];
+    check(root_create() && command("mkdir \"%s\"", root_path("in", true)), "a folder for the tests", "there is none");
+    snprintf(in, sizeof(in), "%s/in", g_root);
+    Text    folder   = text_of(in);
+    Grant   grants[] = { { .capability = "fs.read", .values = &folder, .count = 1 },
+                         { .capability = "fs.write", .values = &folder, .count = 1 } };
+    Package package  = { .name = "canvas-test", .grants = grants, .grant_count = 2 };
+    if (running_start_with(&running, &package, ALL, 7)) {
+        g_app        = &running.app;
+        lua_State *L = host_state(running.host);
+        lua_pushfstring(L, "%s/", g_root);
+        lua_setglobal(L, "ROOT");
         for (size_t i = 0; i < COUNT; i++) {
             if (argc < 2 || strstr(all[i].what, argv[1]) != nullptr) {
                 run_script(&running, &all[i]);
@@ -452,6 +587,7 @@ int main(int argc, char **argv) {
         running_check(&running, nullptr, 0); // That no memory is left
     }
     running_stop(&running);
+    root_remove();
     for (size_t i = 0; i < COUNT; i++) {
         free((char *)all[i].code);
     }
