@@ -1,5 +1,5 @@
 // What the user does with the mouse and the keyboard
-#include "ui/ui.h"
+#include "ui/canvas.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -37,8 +37,8 @@ static void post_text(Control *control, Callback callback) {
 // ---- What controls do
 
 bool control_takes_focus(const Control *control) {
-    return control->kind >= CONTROL_BUTTON && control->kind != CONTROL_PROGRESS && control->kind != CONTROL_CANVAS &&
-           control_is_enabled(control);
+    bool can = control->canvas != nullptr ? canvas_takes_focus(control) : control->kind != CONTROL_PROGRESS;
+    return control->kind >= CONTROL_BUTTON && can && control_is_enabled(control);
 }
 
 static bool is_edit(const Control *control) {
@@ -165,6 +165,9 @@ void window_set_focus(Window *window, Control *control, bool by_keyboard) {
     }
     window->shows_focus = by_keyboard;
     if (window->focus != control) {
+        if (window_canvas(window) != nullptr) {
+            canvas_let_go(window->focus);
+        }
         window->focus = control;
         window->half  = 0;
         if (is_edit(control) && by_keyboard && control->kind == CONTROL_INPUT) {
@@ -199,6 +202,17 @@ static Control *find_focus(Window *window, const Control *from, bool forward) {
         }
     }
     return forward ? first : last;
+}
+
+// ---- Canvas
+
+Control *window_canvas(const Window *window) {
+    return window->focus != nullptr && window->focus->canvas != nullptr ? window->focus : nullptr;
+}
+
+Control *window_captured_canvas(const Window *window) {
+    Control *control = window_canvas(window);
+    return control != nullptr && control->canvas->input.is_captured ? control : nullptr;
 }
 
 // ---- Mouse
@@ -254,6 +268,13 @@ static void set_hot(Window *window, Control *control) {
 void window_mouse_move(Window *window, float x, float y) {
     Control *control = window->dragged;
     set_hot(window, window_at(window, x, y));
+    Control *canvas = control != nullptr ? control : window->hot;
+    if (canvas != nullptr && canvas->canvas != nullptr) {
+        if (control_is_enabled(canvas)) {
+            canvas_move(canvas, x, y);
+        }
+        return;
+    }
     if (control == nullptr) {
         return;
     }
@@ -376,13 +397,54 @@ void window_mouse_up(Window *window, float x, float y) {
     }
 }
 
-void window_mouse_wheel(Window *window, float x, float y, float lines) {
-    Box   view;
-    float content;
+bool window_canvas_button(Window *window, int button, bool is_down, float x, float y) {
+    Box      view, thumb;
+    float    content;
+    Control *control = window->drag == DRAG_CANVAS ? window->dragged : window_captured_canvas(window);
+    if (control == nullptr) {
+        control = window_at(window, x, y);
+    }
+    if (control == nullptr || control->canvas == nullptr ||
+        (window->drag != DRAG_NONE &&
+         window->drag != DRAG_CANVAS)) { // Another control has the mouse until it is let go
+        return false;
+    }
+    if (!is_down) {
+        canvas_button(control, button, false, x, y);
+        if (!canvas_has_button_down(control) && window->drag == DRAG_CANVAS) {
+            window->drag    = DRAG_NONE;
+            window->dragged = nullptr;
+        }
+        return true;
+    }
+    if (window->drag == DRAG_NONE && scroller_at(window, x, y, &view, &thumb, &content) != nullptr) {
+        return false;
+    }
+    if (control_is_enabled(control)) {
+        window->drag    = DRAG_CANVAS;
+        window->dragged = control;
+        window_set_focus(window, control, false);
+        canvas_button(control, button, true, x, y);
+    }
+    return true;
+}
+
+void window_mouse_wheel(Window *window, float x, float y, float right, float down) {
+    UINT     lines = 3;
+    Box      view;
+    float    content;
+    Control *canvas = window_captured_canvas(window) != nullptr ? window->focus : window_at(window, x, y);
+    if ((canvas != nullptr && canvas->canvas != nullptr && control_is_enabled(canvas) &&
+         canvas_wheel(canvas, (double)right, (double)down)) ||
+        down == 0) {
+        return;
+    }
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    float by = down * (float)(lines == WHEEL_PAGESCROLL ? 10 : lines);
     for (Control *control = window_at(window, x, y); control != nullptr; control = control->parent) {
         if (control_scroller(control, &view, &content) && content > view.height) {
             float before = control->offset;
-            control_scroll_to(control, before + lines * list_row_height(control->ui));
+            control_scroll_to(control, before + by * list_row_height(control->ui));
             if (control->offset != before) { // Otherwise it is at its end, and the one around it goes on
                 return;
             }
@@ -700,11 +762,16 @@ static bool menus_key(Window *window, WPARAM key, bool ctrl, bool shift, bool al
 }
 
 bool window_key(Window *window, WPARAM key, bool ctrl, bool shift, bool alt) {
-    Control *focus = window->focus;
+    Control *focus       = window->focus;
+    bool     is_captured = window_captured_canvas(window) != nullptr;
     if (menus_key(window, key, ctrl, shift, alt)) {
         return true;
     }
-    if (key == VK_TAB && !alt) {
+    if (is_captured && key == VK_ESCAPE) {
+        canvas_capture(focus, false);
+        return true;
+    }
+    if (key == VK_TAB && !alt && !is_captured) {
         Control *tabs = focus;
         while (ctrl && tabs != nullptr && tabs->kind != CONTROL_TABS) {
             tabs = tabs->parent;
@@ -726,6 +793,10 @@ bool window_key(Window *window, WPARAM key, bool ctrl, bool shift, bool alt) {
         Box box = focus != nullptr ? control_body(focus) : window->content->box;
         window_open_menu(window, box.x + 8, box.y + 8, false);
         return true;
+    }
+    if (window_canvas(window) != nullptr) {
+        canvas_key(focus, key, window->key_data, true);
+        return !alt; // Alt+F4 and the like are for Windows as well
     }
     if (focus != nullptr && focus_key(window, focus, key, ctrl, shift, alt)) {
         return true;
@@ -755,13 +826,15 @@ void window_character(Window *window, wchar_t c) {
     if (control == nullptr || c < L' ' || c == 0x7F) { // Of the keys above
         return;
     }
-    if (is_edit(control)) {
+    if (is_edit(control) || control->canvas != nullptr) {
+        const wchar_t *text   = IS_LOW_SURROGATE(c) ? pair : &c;
+        int            length = IS_LOW_SURROGATE(c) ? 2 : 1;
         if (IS_HIGH_SURROGATE(c)) {
             window->half = c; // The other one comes with the next message
-        } else if (!IS_LOW_SURROGATE(c)) {
-            edited(control, edit_insert(&control->edit, &c, 1));
-        } else if (pair[0] != 0) {
-            edited(control, edit_insert(&control->edit, pair, 2));
+        } else if (text[0] != 0 && control->canvas != nullptr) {
+            canvas_character(control, text, length);
+        } else if (text[0] != 0) {
+            edited(control, edit_insert(&control->edit, text, (size_t)length));
         }
     } else if (is_list(control) || control->kind == CONTROL_CHOICE) { // The next one that starts with it
         size_t width = control->kind == CONTROL_TABLE ? control->titles.count : 1;

@@ -374,7 +374,7 @@ bool scheduler_turn(Scheduler *scheduler, bool wait) {
         make_ready(scheduler, operation->waiter);
     }
     bind_start_events(scheduler);
-    scheduler->turn++; // Tasks that become ready from here on have to wait for the next turn
+    app->turn = ++scheduler->turn; // Tasks that become ready from here on have to wait for the next turn
     for (Task *task; (task = scheduler->ready.first) != nullptr && task->turn != scheduler->turn;) {
         run_task(scheduler, task);
     }

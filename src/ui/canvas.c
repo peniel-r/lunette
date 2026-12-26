@@ -288,6 +288,7 @@ void canvas_leave(Control *control) {
     if (view->outer == nullptr) {
         return;
     }
+    canvas_let_go(control);
     gpu_window_destroy(view->window);
     DestroyWindow(view->outer);
     view->window = nullptr;
@@ -337,6 +338,9 @@ void canvas_place(Control *control) {
             view->is_wanted                  = true;
         }
     }
+    if (!is_shown) {
+        canvas_let_go(control);
+    }
     ShowWindow(view->outer, is_shown ? SW_SHOWNA : SW_HIDE);
     ask(view);
 }
@@ -357,8 +361,13 @@ bool canvas_create(Control *control) {
 }
 
 void canvas_forget_callbacks(Control *control) {
-    callback_release(control->ui->app, control->canvas->on_frame);
-    control->canvas->on_frame = 0;
+    CanvasView *view  = control->canvas;
+    Callback   *all[] = { &view->on_frame,      &view->input.on_key,    &view->input.on_text,
+                          &view->input.on_move, &view->input.on_button, &view->input.on_wheel };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        callback_release(control->ui->app, *all[i]);
+        *all[i] = 0;
+    }
 }
 
 void canvas_destroy(Control *control) {

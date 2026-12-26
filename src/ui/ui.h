@@ -135,7 +135,7 @@ struct Window {
     Control    *focus, *hot; // What the keyboard and the pointer are at
 
     // What is pressed
-    enum { DRAG_NONE, DRAG_PRESS, DRAG_SLIDER, DRAG_TEXT, DRAG_THUMB } drag;
+    enum { DRAG_NONE, DRAG_PRESS, DRAG_SLIDER, DRAG_TEXT, DRAG_THUMB, DRAG_CANVAS } drag;
     Control *dragged;
     float    drag_from; // Of the thumb of a scroll bar
     int      clicks;
@@ -144,6 +144,7 @@ struct Window {
     float    wheel;     // Less than one step
     bool     alt_alone; // Alt was pressed, and nothing else since
     wchar_t  half;      // The first unit of a character
+    LPARAM   key_data;  // Of the message for window_key: which key it is, by its place
     int      blinks;    // How often the caret has changed since it moved. It ends after a while, to save power
 };
 
@@ -224,9 +225,13 @@ Control *window_at(Window *window, float x, float y); // The innermost one. null
 void     window_mouse_move(Window *window, float x, float y);
 void     window_mouse_down(Window *window, float x, float y, int clicks, bool shift);
 void     window_mouse_up(Window *window, float x, float y);
-void     window_mouse_wheel(Window *window, float x, float y, float lines);
-void     window_open_menu(Window *window, float x, float y, bool by_mouse);          // The one of the right button
-bool     window_key(Window *window, WPARAM key, bool control, bool shift, bool alt); // False: Windows may use it
+// A button on a canvas, from 0. False: it is not for one
+bool     window_canvas_button(Window *window, int button, bool is_down, float x, float y);
+Control *window_canvas(const Window *window);          // That has the keyboard. nullptr: none
+Control *window_captured_canvas(const Window *window); // That has the mouse for itself
+void     window_mouse_wheel(Window *window, float x, float y, float right, float down); // In notches
+void     window_open_menu(Window *window, float x, float y, bool by_mouse);             // The one of the right button
+bool     window_key(Window *window, WPARAM key, bool control, bool shift, bool alt);    // False: Windows may use it
 void     window_character(Window *window, wchar_t c);
 
 // ---- menu.c

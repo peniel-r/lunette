@@ -116,6 +116,30 @@ A file or folder. `modified` is in seconds since 1970, as `time.unix`.
 - `is_folder: boolean`
 - `is_link: boolean`
 
+## gamepad
+
+Gamepads. All calls in one turn of a task see the same moment, so read them where a frame is drawn. Nothing is pressed while no window of the app has the keyboard, and on a gamepad that is gone.
+
+### `gamepad.connected()` → `integer[]`
+
+The numbers of all gamepads. Each keeps its number until it is disconnected. The first call starts to look for them, so they appear up to a second later.
+
+### `gamepad.name(id: integer)` → `string?`
+
+nil when it is gone.
+
+### `gamepad.is_down(id: integer, button: string)` → `boolean`
+
+`button` is `south`, `east`, `west` or `north`, by its place, `up`, `down`, `left` or `right`, `start`, `back`, `guide`, `left_shoulder`, `right_shoulder`, `left_stick` or `right_stick`.
+
+### `gamepad.axis(id: integer, axis: string)` → `number`
+
+`left_x`, `left_y`, `right_x` and `right_y` go from -1 to 1, to the right and down, and are 0 near the middle. `left_trigger` and `right_trigger` go from 0 to 1.
+
+### `gamepad.rumble(id: integer, low: number, high: number, seconds: number)` → `boolean`
+
+Shakes it with the slow and the fast motor, each from 0 to 1, for at most 10 seconds. Another call replaces the one before. false if it cannot.
+
 ## gpu
 
 Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
@@ -585,6 +609,22 @@ Whether a canvas is drawn again and again.
 
 Draws a canvas again soon.
 
+### `Control:is_down(key: string)` → `boolean`
+
+Whether a key is down right now, or `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack` or `MouseForward`. For a canvas that has the keyboard.
+
+### `Control:pointer()` → `number[]`
+
+Where the mouse was last seen on a canvas.
+
+### `Control:capture_mouse(on: boolean)` → `boolean`
+
+Hides the mouse and keeps it for a canvas: `on_move` then tells how far it was moved, without an edge of the screen. Says whether the canvas has it: it needs the keyboard first. Escape gives the mouse back, and so does another window that the user goes to.
+
+### `Control:is_mouse_captured()` → `boolean`
+
+Whether the canvas still has the mouse for itself.
+
 ### `Control:set_disabled(disabled: boolean)`
 
 Whether the user can use it. For a group, this is about all in it.
@@ -839,10 +879,18 @@ One of the tabs.
 
 `on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most 0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells blind users what can be seen. 240 by 160 if nothing else is said.
 
+With `on_key(key, down)` or `on_text(text)` the canvas has the keyboard after a click or Tab, or with `focusable = true`, for `is_down` alone. Keys are named by their place on a keyboard of the USA: `W`, `1`, `Space`, `Left`, `LeftShift`, `F1`, `Num4`. `on_move(x, y, dx, dy)` tells about the mouse, `on_button(button, down, x, y)` about `left`, `right`, `middle`, `back` and `forward`, and `on_wheel(dx, dy)` in notches, to the right and down.
+
 - `label?: string`
 - `background?: string`
 - `animated?: boolean`
+- `focusable?: boolean`
 - `on_frame?: function`
+- `on_key?: function`
+- `on_text?: function`
+- `on_move?: function`
+- `on_button?: function`
+- `on_wheel?: function`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`

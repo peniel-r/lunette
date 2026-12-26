@@ -1,5 +1,6 @@
 // The canvas in windows, on a desktop that nobody sees. Pixels are read back from the GPU
 #include "ui/canvas.h"
+#include "ui/keys.h"
 #include "window_test.h"
 
 static int64_t g_note;
@@ -136,7 +137,33 @@ static CallStatus test_lets_mouse_through(Call *call) {
     return CALL_OK;
 }
 
+// As if the mouse had moved, with its own numbers. Windows does not let programs send them
+static CallStatus test_mouse_by(Call *call) {
+    canvas_mouse_by(canvas_of(call)->control, call->arguments[0].number, call->arguments[1].number);
+    return CALL_OK;
+}
+
+static CallStatus test_wheel(Call *call) {
+    const Control *control = canvas_of(call)->control;
+    POINT          at      = window_to_screen(newest(call), control->box.x + 5, control->box.y + 5);
+    PostMessageW(newest(call)->handle, call->arguments[1].boolean ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
+                 MAKEWPARAM(0, (WORD)call->arguments[0].integer), MAKELPARAM(at.x, at.y));
+    return CALL_OK;
+}
+
+// Moves the mouse to this place in the canvas
+static CallStatus test_move(Call *call) {
+    const Control *control = canvas_of(call)->control;
+    PostMessageW(newest(call)->handle, WM_MOUSEMOVE, 0,
+                 point_of(newest(call), control->box.x + (float)call->arguments[0].number,
+                          control->box.y + (float)call->arguments[1].number));
+    return CALL_OK;
+}
+
 static const Function FUNCTIONS[] = {
+    { "mouse_by", test_mouse_by, "dx: number, dy: number", "", nullptr, "." },
+    { "wheel", test_wheel, "delta: integer, sideways: boolean", "", nullptr, "." },
+    { "move", test_move, "x: number, y: number", "", nullptr, "." },
     { "note", test_note, "number: integer", "", nullptr, "." },
     { "is_running", test_is_running, "", "boolean", nullptr, "." },
     { "raw_pixel", test_pixel, "x: integer, y: integer", "string", nullptr, "." },
@@ -162,6 +189,12 @@ static const Module TEST_MODULE = { .name           = "test",
                                     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]) };
 
 // A frame is recorded while its function runs, so it is read when that has ended
+#define KEYS                                                                                                           \
+    "local W, LEFT, NUM4, ENTER, TAB, ESCAPE = { 87, 0x11 }, { 37, 0x14b }, { 37, 0x4b }, { 13, 0x1c }, { 9, 0xf }, "  \
+    "{ "                                                                                                               \
+    "27, 1 }\n"                                                                                                        \
+    "local function down(k, again) test.message(0x100, k[1], k[2] << 16 | (again and 1 << 30 or 0) | 1) end\n"         \
+    "local function up(k) test.message(0x101, k[1], k[2] << 16 | 3 << 30 | 1) end\n"
 #define PIXEL                                                                                                          \
     "local function pixel(x, y) while test.is_running() do time.sleep(0) end return test.raw_pixel(x, y) end\n"
 #define CHANNEL                                                                                                        \
@@ -515,6 +548,111 @@ static const Script SCRIPTS[] = {
     { "a buffer of another size", "gpu.picture(2, 2):write(buffer.new('u8', 15))", "need 16 numbers, not 15" },
     { "writing outside", "gpu.picture(2, 2):write(buffer.new('u8', 16), 1, 0, 2, 2)", "not inside of the picture" },
     { "a size of a picture that is none", "gpu.picture(0, 4)", "1 to 16,384" },
+    { "keys go to the canvas that was clicked",
+      KEYS
+      "local log, c = {} c = ui.canvas { on_key = function(key, down) log[#log + 1] = key .. (down and '+' or '-') "
+      "end } local w = open { ui.button { text = 'a' }, c }\n"
+      "down(W) wait() same(#log, 0) test.click('#16') wait() down(W) wait() same(c:is_down('W'), true) down(W, "
+      "true) down(W, true) wait() up(W) wait()\n"
+      "same(c:is_down('W'), false) same(table.concat(log, ' '), 'W+ W-') up(W) down(LEFT) up(LEFT) down(NUM4) "
+      "up(NUM4) wait() same(table.concat(log, ' '), 'W+ W- Left+ Left- Num4+ Num4-') w:close()",
+      nullptr },
+    { "Tab leaves the canvas, and Enter does not press the default button",
+      KEYS
+      "local n, pressed = 0, 0 local w = open { ui.canvas { on_key = function() n = n + 1 end }, ui.button { text = "
+      "'a', default = true, on_click = function() pressed = pressed + 1 end } }\n"
+      "test.click('#16') wait() down(ENTER) up(ENTER) wait() same(n, 2) same(pressed, 0) test.key('Tab') down(W) "
+      "up(W) wait() same(n, 2) test.key('Shift+Tab') down(W) up(W) wait() same(n, 4) w:close()",
+      nullptr },
+    { "one that wants no keys has no focus",
+      KEYS
+      "local pressed = 0 local w = open { ui.canvas { on_button = function() end }, ui.button { text = 'a', on_click "
+      "= function() pressed = pressed + 1 end } }\n"
+      "test.click('#16') wait() test.key('Space') wait() same(pressed, 1) w:close()",
+      nullptr },
+    { "text for the canvas",
+      "local all = '' local w = open { ui.canvas { on_text = function(t) all = all .. t .. '|' end } } "
+      "test.click('#16') "
+      "test.type('aä😀\\r') wait() wait() same(all, 'a|ä|😀|') w:close()",
+      nullptr },
+    { "buttons of the mouse and where it is",
+      KEYS
+      "local log, c = {} c = ui.canvas { width = 100, height = 80, on_button = function(b, down, x, y) log[#log + 1] "
+      "= ('%s%s %.0f,%.0f'):format(b, down and '+' or '-', x, y) end }\n"
+      "local w = open { ui.button { text = 'a' }, c } test.click('#16', 10, 20) wait() same(table.concat(log, ' '), "
+      "'left+ 10,20 left- 10,20') same(c:pointer()[1], 10) same(c:pointer()[2], 20)\n"
+      "test.dpi(144) log = {} test.click('#16', 10, 20) wait() same(table.concat(log, ' '), 'left+ 10,20 left- "
+      "10,20')\n"
+      "log = {} test.message(0x204, 2, 0) wait() same(#log, 0) test.move(30, 30) wait() w:close()",
+      nullptr },
+    { "a button that is held keeps the mouse, until Windows takes it",
+      KEYS
+      "local log, c = {} c = ui.canvas { width = 100, height = 80, on_button = function(b, down) log[#log + 1] = b .. "
+      "(down and '+' or '-') end }\n"
+      "local w = open { c } local p = test.place() local at = (p[2] + 5) * 65536 + p[1] + 5\n"
+      "test.message(0x201, 1, at) test.message(0x207, 1, at) wait() same(c:is_down('MouseLeft'), true) "
+      "same(c:is_down('MouseMiddle'), true) test.message(0x202, 0, 0) wait() same(table.concat(log, ' '), 'left+ "
+      "middle+ left-')\n"
+      "test.message(0x215, 0, 0) wait() same(table.concat(log, ' '), 'left+ middle+ left- middle-') w:close()",
+      nullptr },
+    { "many moves become few, and nothing is lost",
+      KEYS
+      "local n, x, sum = 0, 0, 0 local w = open { ui.canvas { width = 300, on_move = function(ax, _, dx) n, x, sum = n "
+      "+ 1, ax, sum + dx end } }\n"
+      "test.move(1, 1) wait() for i = 1, 200 do test.move(i + 1, 1) end wait() wait() same(math.floor(x + 0.5), 201) "
+      "same(math.floor(sum + 0.5), 200) assert(n < 150, n) w:close()",
+      nullptr },
+    { "the wheel of the mouse",
+      "local x, y = 0, 0 local w = open { ui.canvas { on_wheel = function(dx, dy) x, y = x + dx, y + dy end } } "
+      "test.wheel(-120, false) test.wheel(-60, false) test.wheel(120, true) wait() same(y, 1.5) same(x, 1) w:close()",
+      nullptr },
+    { "everything is let go with the focus",
+      KEYS
+      "local log, c = {} c = ui.canvas { on_key = function(k, down) log[#log + 1] = k .. (down and '+' or '-') end } "
+      "local w = open { ui.button { text = 'a' }, c }\n"
+      "same(c:capture_mouse(true), false) test.message(7, 0, 0) test.click('#16') wait() same(c:capture_mouse(true), "
+      "true) same(c:is_mouse_captured(), true) down(W) wait() test.message(8, 0, 0) wait()\n"
+      "same(table.concat(log, ' '), 'W+ W-') same(c:is_down('W'), false) same(c:is_mouse_captured(), false) "
+      "same(c:capture_mouse(true), false) w:close()",
+      nullptr },
+    { "also when it is hidden",
+      KEYS
+      "local log, c = {} c = ui.canvas { on_key = function(k, down) log[#log + 1] = k .. (down and '+' or '-') end } "
+      "local w = open { c, ui.button { text = 'a' } } test.message(7, 0, 0) test.click('#16') down(W) wait()\n"
+      "same(c:capture_mouse(true), true) c:set_hidden(true) test.update() wait() same(table.concat(log, ' '), 'W+ "
+      "W-') same(c:is_mouse_captured(), false) w:close()",
+      nullptr },
+    { "Escape frees the mouse, and Tab is a key until then",
+      KEYS
+      "local log, sum, c = {}, 0 c = ui.canvas { on_key = function(k, down) log[#log + 1] = k .. (down and '+' or "
+      "'-') end, on_move = function(_, _, dx, dy) sum = sum + dx + dy end }\n"
+      "local w = open { c, ui.button { text = 'a' } } test.message(7, 0, 0) test.click('#16', 5, 5) wait() "
+      "same(c:capture_mouse(true), true) test.mouse_by(10, 5) test.mouse_by(1, 1) test.move(90, 90) wait() same(sum, "
+      "17) same(c:pointer()[1], 5)\n"
+      "down(TAB) up(TAB) down(ESCAPE) up(ESCAPE) wait() same(table.concat(log, ' '), 'Tab+ Tab-') "
+      "same(c:is_mouse_captured(), false) down(ESCAPE) up(ESCAPE) wait() same(log[3], 'Escape+') w:close()",
+      nullptr },
+    { "a slider that is let go over a canvas",
+      "local n, c = 0 c = ui.canvas { width = 200, height = 100, on_button = function() n = n + 1 end }\n"
+      "local s = ui.slider { min = 0, max = 100, value = 0 } local w = open { s, c } wait() local p = test.place() "
+      "local over = (p[2] + 20) * 65536 + p[1] + 50\n"
+      "test.message(0x201, 1, (p[2] - 20) * 65536 + p[1] + 50) test.message(0x200, 1, over) wait() local before = "
+      "s:value() assert(before > 0) test.message(0x207, 1, over) test.message(0x202, 0, over) test.message(0x200, 0, "
+      "over + 90) wait() same(s:value(), before) same(n, 0) w:close()",
+      nullptr },
+    { "a disabled canvas hears nothing",
+      "local n = 0 local function f() n = n + 1 end local w = open { ui.canvas { disabled = true, on_button = f, "
+      "on_move "
+      "= f, on_wheel = f, on_key = f } } test.click('#16', 5, 5) test.wheel(120, false) test.move(9, 9) wait() same(n, "
+      "0) w:close()",
+      nullptr },
+    { "both Shift keys, of which Windows tells only one end",
+      KEYS "local c = ui.canvas { on_key = function() end } local w = open { c } test.click('#16') down { 16, 0x2a } "
+           "down { 16, 0x36 } wait() same(c:is_down('LeftShift'), true) same(c:is_down('RightShift'), true) up { 16, "
+           "0x36 } wait() same(c:is_down('LeftShift'), false) same(c:is_down('RightShift'), false) w:close()",
+      nullptr },
+    { "a key that is none", "ui.canvas({}):is_down('w')", "there is no key 'w'" },
+    { "only a canvas has a mouse", "ui.button({ text = 'a' }):pointer()", "a button has no mouse" },
     { "places that are none",
       "local w w = open { ui.canvas { on_frame = function(g) g:rect(0 / 0, 0, 1, 1, '#ffffff') end } }",
       "places and sizes must be between" },
@@ -528,6 +666,18 @@ static const Script SCRIPTS[] = {
     { "a background that is none", "ui.canvas { background = 'black' }", "a color is like" },
     { "only a canvas has frames", "ui.button({ text = 'a' }):redraw()", "a button has no frames" },
 };
+
+static void check_keys(void) {
+    int count = 0, wrong = -1;
+    for (int code = 0; code < KEY_COUNT; code++) {
+        if (key_name(code) != nullptr) {
+            count++;
+            wrong = key_find(text_of(key_name(code))) == code ? wrong : code;
+        }
+    }
+    check(count > 100 && wrong < 0, "each key has a name of its own", key_name(wrong < 0 ? 0 : wrong));
+    check(key_find(text_of("w")) == -1 && key_find(text_of("")) == -1, "there are no others", "there are");
+}
 
 // A function that fails in every frame would fill the log. It runs again when somebody asks for that
 static void check_failure(Running *running) {
@@ -557,6 +707,7 @@ int main(int argc, char **argv) {
     }
     CloseHandle(CreateThread(nullptr, 0, end_test, nullptr, 0, nullptr));
     add_prelude(SCRIPTS, all, COUNT);
+    check_keys();
     static char in[700];
     check(root_create() && command("mkdir \"%s\"", root_path("in", true)), "a folder for the tests", "there is none");
     snprintf(in, sizeof(in), "%s/in", g_root);

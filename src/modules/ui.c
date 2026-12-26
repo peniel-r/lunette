@@ -427,7 +427,7 @@ static CallStatus ui_table(Call *call) {
 }
 
 static CallStatus ui_canvas(Call *call) {
-    enum { LABEL, BACKGROUND, ANIMATED, ON_FRAME, OWN };
+    enum { LABEL, BACKGROUND, ANIMATED, FOCUSABLE, ON_FRAME, ON_KEY, ON_TEXT, ON_MOVE, ON_BUTTON, ON_WHEEL, OWN };
     static const Value NOTHING[OWN + MENU + 1] = {};
     const Value       *fields  = call->arguments[0].kind == VALUE_RECORD ? call->arguments[0].list.items : NOTHING;
     Control           *control = begin(call, CONTROL_CANVAS, fields + OWN);
@@ -437,10 +437,18 @@ static CallStatus ui_canvas(Call *call) {
     if (!canvas_create(control)) {
         return finish(call, control, false);
     }
-    CanvasView *view     = control->canvas;
-    view->on_frame       = callback_of(&fields[ON_FRAME]);
-    view->is_animated    = fields[ANIMATED].kind != VALUE_BOOLEAN || fields[ANIMATED].boolean;
-    view->has_background = fields[BACKGROUND].kind == VALUE_TEXT;
+    CanvasView *view       = control->canvas;
+    view->on_frame         = callback_of(&fields[ON_FRAME]);
+    view->is_animated      = fields[ANIMATED].kind != VALUE_BOOLEAN || fields[ANIMATED].boolean;
+    view->input            = (CanvasInput){ .on_key    = callback_of(&fields[ON_KEY]),
+                                            .on_text   = callback_of(&fields[ON_TEXT]),
+                                            .on_move   = callback_of(&fields[ON_MOVE]),
+                                            .on_button = callback_of(&fields[ON_BUTTON]),
+                                            .on_wheel  = callback_of(&fields[ON_WHEEL]) };
+    view->input.takes_keys = fields[FOCUSABLE].kind == VALUE_BOOLEAN
+                                 ? fields[FOCUSABLE].boolean
+                                 : view->input.on_key != 0 || view->input.on_text != 0;
+    view->has_background   = fields[BACKGROUND].kind == VALUE_TEXT;
     if (view->has_background && !color_read(fields[BACKGROUND].text, &view->background)) {
         return refuse(control, call_misuse(call, "%s", COLOR_REASON));
     }
@@ -643,6 +651,50 @@ static CallStatus control_redraw(Call *call) {
     return CALL_OK;
 }
 
+static CallStatus control_is_down(Call *call) {
+    bool is_down = false;
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "keys");
+    }
+    Text name = call->arguments[1].text;
+    if (!canvas_is_down(self(call), name, &is_down)) {
+        return call_misuse(call, "there is no key '%.*s'", (int)name.length, name.data);
+    }
+    call->result = value_boolean(is_down);
+    return CALL_OK;
+}
+
+static CallStatus control_pointer(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "mouse");
+    }
+    const CanvasInput *input = &self(call)->canvas->input;
+    Value             *place = arena_push(&call->app->call, 2 * sizeof(Value), alignof(Value));
+    if (place == nullptr) {
+        return call_misuse(call, "no memory for the result");
+    }
+    place[0]     = value_number(input->x);
+    place[1]     = value_number(input->y);
+    call->result = value_list(VALUE_LIST, place, 2);
+    return CALL_OK;
+}
+
+static CallStatus control_capture_mouse(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "mouse");
+    }
+    call->result = value_boolean(canvas_capture(self(call), call->arguments[1].boolean));
+    return CALL_OK;
+}
+
+static CallStatus control_is_mouse_captured(Call *call) {
+    if (self(call)->canvas == nullptr) {
+        return lacks(call, "mouse");
+    }
+    call->result = value_boolean(self(call)->canvas->input.is_captured);
+    return CALL_OK;
+}
+
 static CallStatus control_set_disabled(Call *call) {
     self(call)->is_disabled = call->arguments[1].boolean;
     control_changed(self(call), false);
@@ -658,7 +710,8 @@ static CallStatus control_set_hidden(Call *call) {
 static CallStatus control_focus(Call *call) {
     Control *control = self(call);
     Window  *window  = control_window(control);
-    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS || control->kind == CONTROL_CANVAS) {
+    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS ||
+        (control->canvas != nullptr && !canvas_takes_focus(control))) {
         return call_misuse(call, "a %s cannot be used with the keyboard", KIND_NAMES[control->kind]);
     }
     if (window != nullptr) {
@@ -810,10 +863,17 @@ static const RecordType RECORDS[] = {
     { "Page", "title: string, controls: Control[]", "One of the tabs." },
     { "TabsOptions", "pages: Page[], selected?: integer, on_change?: function, " COMMON,
       "`on_change` gets the number of the page, from 1." },
-    { "CanvasOptions", "label?: string, background?: string, animated?: boolean, on_frame?: function, " COMMON,
+    { "CanvasOptions",
+      "label?: string, background?: string, animated?: boolean, focusable?: boolean, on_frame?: function, "
+      "on_key?: function, on_text?: function, on_move?: function, on_button?: function, on_wheel?: function, " COMMON,
       "`on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most "
       "0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells "
-      "blind users what can be seen. 240 by 160 if nothing else is said." },
+      "blind users what can be seen. 240 by 160 if nothing else is said.\n\n"
+      "With `on_key(key, down)` or `on_text(text)` the canvas has the keyboard after a click or Tab, or with "
+      "`focusable = true`, for `is_down` alone. Keys are named by their place on a keyboard of the USA: `W`, `1`, "
+      "`Space`, `Left`, `LeftShift`, `F1`, `Num4`. `on_move(x, y, dx, dy)` tells about the mouse, "
+      "`on_button(button, down, x, y)` about `left`, `right`, `middle`, `back` and `forward`, and "
+      "`on_wheel(dx, dy)` in notches, to the right and down." },
     { "Question", DIALOG_QUESTION,
       "`icon` is \"none\", \"info\", \"warning\" or \"error\". Without `buttons` there is OK." },
     { "FileType", DIALOG_FILE_TYPE, "Such as `{ name = \"Pictures\", patterns = { \"*.png\", \"*.jpg\" } }`." },
@@ -875,6 +935,16 @@ static const Function FUNCTIONS[] = {
     { "Control:set_animated", control_set_animated, "on: boolean", "", nullptr,
       "Whether a canvas is drawn again and again." },
     { "Control:redraw", control_redraw, "", "", nullptr, "Draws a canvas again soon." },
+    { "Control:is_down", control_is_down, "key: string", "boolean", nullptr,
+      "Whether a key is down right now, or `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack` or `MouseForward`. "
+      "For a canvas that has the keyboard." },
+    { "Control:pointer", control_pointer, "", "number[]", nullptr, "Where the mouse was last seen on a canvas." },
+    { "Control:capture_mouse", control_capture_mouse, "on: boolean", "boolean", nullptr,
+      "Hides the mouse and keeps it for a canvas: `on_move` then tells how far it was moved, without an edge of the "
+      "screen. Says whether the canvas has it: it needs the keyboard first. Escape gives the mouse back, and so does "
+      "another window that the user goes to." },
+    { "Control:is_mouse_captured", control_is_mouse_captured, "", "boolean", nullptr,
+      "Whether the canvas still has the mouse for itself." },
     { "Control:set_disabled", control_set_disabled, "disabled: boolean", "", nullptr,
       "Whether the user can use it. For a group, this is about all in it." },
     { "Control:set_hidden", control_set_hidden, "hidden: boolean", "", nullptr,

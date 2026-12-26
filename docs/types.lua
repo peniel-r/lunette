@@ -172,6 +172,38 @@ function fs.copy(from, to) end
 ---@return Error? error
 function fs.path(path) end
 
+---Gamepads. All calls in one turn of a task see the same moment, so read them where a frame is drawn. Nothing is pressed while no window of the app has the keyboard, and on a gamepad that is gone.
+gamepad = {}
+
+---The numbers of all gamepads. Each keeps its number until it is disconnected. The first call starts to look for them, so they appear up to a second later.
+---@return integer[]
+function gamepad.connected() end
+
+---nil when it is gone.
+---@param id integer
+---@return string?
+function gamepad.name(id) end
+
+---`button` is `south`, `east`, `west` or `north`, by its place, `up`, `down`, `left` or `right`, `start`, `back`, `guide`, `left_shoulder`, `right_shoulder`, `left_stick` or `right_stick`.
+---@param id integer
+---@param button string
+---@return boolean
+function gamepad.is_down(id, button) end
+
+---`left_x`, `left_y`, `right_x` and `right_y` go from -1 to 1, to the right and down, and are 0 near the middle. `left_trigger` and `right_trigger` go from 0 to 1.
+---@param id integer
+---@param axis string
+---@return number
+function gamepad.axis(id, axis) end
+
+---Shakes it with the slow and the fast motor, each from 0 to 1, for at most 10 seconds. Another call replaces the one before. false if it cannot.
+---@param id integer
+---@param low number
+---@param high number
+---@param seconds number
+---@return boolean
+function gamepad.rumble(id, low, high, seconds) end
+
 ---Pictures, and what the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, colors like `"#1e90ff"`, or `"#1e90ff80"` to let half through.
 gpu = {}
 
@@ -803,11 +835,19 @@ function Window:close() end
 ---@field menu? MenuItem[]
 
 ---`on_frame(g, dt)` draws a frame with the `Painter` `g`; `dt` is the time in seconds since the last one, at most 0.1. With `animated = false` it runs only after `redraw` and when the canvas has another size. `label` tells blind users what can be seen. 240 by 160 if nothing else is said.
+
+With `on_key(key, down)` or `on_text(text)` the canvas has the keyboard after a click or Tab, or with `focusable = true`, for `is_down` alone. Keys are named by their place on a keyboard of the USA: `W`, `1`, `Space`, `Left`, `LeftShift`, `F1`, `Num4`. `on_move(x, y, dx, dy)` tells about the mouse, `on_button(button, down, x, y)` about `left`, `right`, `middle`, `back` and `forward`, and `on_wheel(dx, dy)` in notches, to the right and down.
 ---@class CanvasOptions
 ---@field label? string
 ---@field background? string
 ---@field animated? boolean
+---@field focusable? boolean
 ---@field on_frame? function
+---@field on_key? function
+---@field on_text? function
+---@field on_move? function
+---@field on_button? function
+---@field on_wheel? function
 ---@field width? number
 ---@field height? number
 ---@field grow? boolean
@@ -987,6 +1027,24 @@ function Control:set_animated(on) end
 
 ---Draws a canvas again soon.
 function Control:redraw() end
+
+---Whether a key is down right now, or `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack` or `MouseForward`. For a canvas that has the keyboard.
+---@param key string
+---@return boolean
+function Control:is_down(key) end
+
+---Where the mouse was last seen on a canvas.
+---@return number[]
+function Control:pointer() end
+
+---Hides the mouse and keeps it for a canvas: `on_move` then tells how far it was moved, without an edge of the screen. Says whether the canvas has it: it needs the keyboard first. Escape gives the mouse back, and so does another window that the user goes to.
+---@param on boolean
+---@return boolean
+function Control:capture_mouse(on) end
+
+---Whether the canvas still has the mouse for itself.
+---@return boolean
+function Control:is_mouse_captured() end
 
 ---Whether the user can use it. For a group, this is about all in it.
 ---@param disabled boolean

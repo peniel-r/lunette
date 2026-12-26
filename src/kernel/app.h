@@ -26,6 +26,7 @@ typedef struct App {
     Arena          kept;    // Until the app ends
     _Atomic size_t memory;  // Held by its objects and jobs, outside of Lua
     size_t         memory_max;
+    uint64_t       turn;   // Changes each time that tasks have run
     Events         events; // Functions of its scripts that modules call
     struct {
         const StateType *type;

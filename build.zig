@@ -19,7 +19,9 @@ const lunette_sources: []const []const u8 = &.{
     "src/base/log.c",
     "src/base/wide.c",
     "src/platform/file.c",
+    "src/platform/gamepads.c",
     "src/platform/path.c",
+    "src/platform/sdl.c",
     "src/platform/winrt.c",
     "src/kernel/app.c",
     "src/kernel/event.c",
@@ -42,7 +44,9 @@ const lunette_sources: []const []const u8 = &.{
     "src/gpu/polygon.c",
     "src/ui/accessible.c",
     "src/ui/canvas.c",
+    "src/ui/canvas_input.c",
     "src/ui/clock.c",
+    "src/ui/keys.c",
     "src/ui/control.c",
     "src/ui/draw.c",
     "src/ui/edit.c",
@@ -55,6 +59,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/clipboard.c",
     "src/modules/dialog.c",
     "src/modules/fs.c",
+    "src/modules/gamepad.c",
     "src/modules/gpu.c",
     "src/modules/log.c",
     "src/modules/net.c",
@@ -76,7 +81,9 @@ const lunette_headers: []const []const u8 = &.{
     "src/base/text.h",
     "src/base/wide.h",
     "src/platform/file.h",
+    "src/platform/gamepads.h",
     "src/platform/path.h",
+    "src/platform/sdl.h",
     "src/platform/winrt.h",
     "src/kernel/app.h",
     "src/kernel/event.h",
@@ -104,6 +111,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/ui/accessible.h",
     "src/ui/canvas.h",
     "src/ui/clock.h",
+    "src/ui/keys.h",
     "src/ui/edit.h",
     "src/ui/ui.h",
     "src/modules/dialog.h",
@@ -194,7 +202,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "canvas", "draw", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "canvas", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));

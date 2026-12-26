@@ -1,7 +1,7 @@
 #include "gpu/gpu.h"
 #include "kernel/app.h"
+#include "platform/sdl.h"
 
-#include <SDL3/SDL.h>
 #include <stdlib.h>
 
 static const uint8_t VERTEX_SHADER[] = {
@@ -104,7 +104,7 @@ static bool set_up(Gpu *gpu) {
     // SDL keeps the screen on otherwise, which only the app should decide
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
     SDL_SetHint(SDL_HINT_TIMER_RESOLUTION, "0"); // Nor should it wake the PC a thousand times each second
-    gpu->has_video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    gpu->has_video = sdl_start(SDL_INIT_VIDEO);
     gpu->device    = gpu->has_video ? SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, false, "direct3d12") : nullptr;
     if (gpu->device == nullptr) {
         return false;
@@ -329,7 +329,7 @@ void gpu_destroy(Gpu *gpu) {
         SDL_DestroyGPUDevice(gpu->device);
     }
     if (gpu->has_video) {
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        sdl_stop(SDL_INIT_VIDEO);
     }
     free(gpu);
 }

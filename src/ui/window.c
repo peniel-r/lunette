@@ -131,6 +131,9 @@ void window_update(Window *window) {
         }
     }
     if (window->focus != nullptr && !control_takes_focus(window->focus)) { // It was hidden or disabled
+        if (window_canvas(window) != nullptr) {
+            canvas_let_go(window->focus);
+        }
         window->focus = nullptr;
         window_caret_moved(window);
     }
@@ -145,6 +148,8 @@ bool window_is_typing(const Window *window, const Control *control) {
 void window_caret_moved(Window *window) {
     Control *control = window->is_active ? window->focus : nullptr;
     bool     is_edit = control != nullptr && (control->kind == CONTROL_INPUT || control->kind == CONTROL_EDITOR);
+    bool     writes  = (is_edit && !control->is_password) ||
+                       (control != nullptr && control->canvas != nullptr && control->canvas->input.on_text != 0);
     UINT     blink   = GetCaretBlinkTime();
     window->blinks   = 0;
     if (window->handle == nullptr) {
@@ -152,7 +157,7 @@ void window_caret_moved(Window *window) {
     }
     KillTimer(window->handle, TIMER_CARET);
     // Without a text to write into, or with a password, an input method would only be in the way
-    ImmAssociateContextEx(window->handle, nullptr, is_edit && !control->is_password ? IACE_DEFAULT : 0);
+    ImmAssociateContextEx(window->handle, nullptr, writes ? IACE_DEFAULT : 0);
     if (!is_edit) {
         DestroyCaret();
         return;
@@ -195,9 +200,13 @@ static bool is_down(int key) {
     return GetKeyState(key) < 0;
 }
 
-static bool key_down(Window *window, WPARAM key) {
-    bool alt = is_down(VK_MENU);
+static bool key_down(Window *window, WPARAM key, LPARAM data) {
+    bool alt         = is_down(VK_MENU);
+    window->key_data = data;
     if (is_down(VK_RMENU) && is_down(VK_CONTROL)) { // AltGr writes characters
+        if (window_canvas(window) != nullptr) {
+            canvas_key(window->focus, key, data, true);
+        }
         return false;
     }
     bool is_ours = window_key(window, key, is_down(VK_CONTROL), is_down(VK_SHIFT), alt);
@@ -229,13 +238,25 @@ static void mouse_down(Window *window, float x, float y, POINT at) {
     }
 }
 
-static void mouse_wheel(Window *window, WPARAM wparam, POINT at) {
-    UINT lines = 3;
+static void mouse_wheel(Window *window, WPARAM wparam, POINT at, bool is_sideways) {
+    float notches = (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
     ScreenToClient(window->handle, &at);
-    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-    float notches = -(float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
     window_mouse_wheel(window, (float)at.x / scale_of(window), (float)at.y / scale_of(window),
-                       notches * (float)(lines == WHEEL_PAGESCROLL ? 10 : lines));
+                       is_sideways ? notches : 0, is_sideways ? 0 : -notches);
+}
+
+static bool press_canvas(Window *window, int button, bool is_down, float x, float y) {
+    if (!window_canvas_button(window, button, is_down, x, y)) {
+        return false;
+    }
+    if (window->handle != nullptr && window->drag == DRAG_CANVAS) {
+        if (GetCapture() != window->handle) { // Otherwise Windows says that it was taken away
+            SetCapture(window->handle);       // Also what happens outside of the window
+        }
+    } else {
+        ReleaseCapture();
+    }
+    return true;
 }
 
 static void resized(Window *window) {
@@ -258,6 +279,10 @@ static void limit_size(const Window *window, MINMAXINFO *info) {
 }
 
 static bool set_cursor(Window *window) {
+    if (window_captured_canvas(window) != nullptr) {
+        SetCursor(nullptr);
+        return true;
+    }
     POINT at;
     GetCursorPos(&at);
     ScreenToClient(window->handle, &at);
@@ -326,6 +351,9 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
         case WM_SETFOCUS:
         case WM_KILLFOCUS:
             window->is_active = message == WM_SETFOCUS;
+            if (!window->is_active && window_canvas(window) != nullptr) {
+                canvas_let_go(window->focus);
+            }
             window->alt_alone = false;
             window_caret_moved(window);
             window_redraw(window, false);
@@ -342,22 +370,51 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
             window_redraw(window, false);
             return true;
         case WM_LBUTTONDOWN:
-            mouse_down(window, x, y, at);
+            if (!press_canvas(window, 0, true, x, y)) {
+                mouse_down(window, x, y, at);
+            }
             return true;
         case WM_LBUTTONUP:
-            window_mouse_up(window, x, y);
-            ReleaseCapture();
+            if (!press_canvas(window, 0, false, x, y)) {
+                window_mouse_up(window, x, y);
+                ReleaseCapture();
+            }
             return true;
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+            return press_canvas(window, message == WM_RBUTTONDOWN ? 1 : 2, message != WM_MBUTTONUP, x, y);
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+            *result = 1;
+            return press_canvas(window, HIWORD(wparam) == XBUTTON1 ? 3 : 4, message == WM_XBUTTONDOWN, x, y);
+        case WM_INPUT:
+            if (window_captured_canvas(window) != nullptr) {
+                canvas_raw_input(window->focus, lparam);
+            }
+            return false;   // Windows frees it
+        case WM_CANCELMODE: // As when a message of the system appears
+            if (window_canvas(window) != nullptr) {
+                canvas_let_go(window->focus);
+            }
+            return false;
         case WM_CAPTURECHANGED:
+            if (window->drag == DRAG_CANVAS) {
+                canvas_drop_buttons(window->dragged);
+            }
             window->dragged = nullptr;
             window->drag    = DRAG_NONE;
             window_redraw(window, false);
             return true;
         case WM_RBUTTONUP:
-            window_open_menu(window, x, y, true);
+            press_canvas(window, 1, false, x, y);
+            if (window_captured_canvas(window) == nullptr) {
+                window_open_menu(window, x, y, true);
+            }
             return true;
         case WM_MOUSEWHEEL:
-            mouse_wheel(window, wparam, at);
+        case WM_MOUSEHWHEEL:
+            mouse_wheel(window, wparam, at, message == WM_MOUSEHWHEEL);
             return true;
         case WM_SETCURSOR:
             *result = 1;
@@ -365,9 +422,15 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
             window->alt_alone = wparam == VK_MENU && (window->alt_alone || (lparam & 1 << 30) == 0);
-            return key_down(window, wparam);
+            return key_down(window, wparam, lparam);
         case WM_SYSKEYUP:
         case WM_KEYUP:
+            if (window_canvas(window) != nullptr) {
+                canvas_key(window->focus, wparam, lparam, false);
+                if (wparam == VK_MENU && window->bar == nullptr) {
+                    return true; // Windows would open the menu of the window
+                }
+            }
             return (wparam == VK_MENU && alt_up(window)) || wparam == VK_F10;
         case WM_CHAR:
             window_character(window, (wchar_t)wparam);
