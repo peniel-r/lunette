@@ -118,6 +118,25 @@ static void check_stack(Draw *draw) {
 
 // ---- Batches
 
+static void check_back(Draw *draw) {
+    const char *reason;
+    double      m[6];
+    begin(draw);
+    bool ok = draw_push(draw, &reason) && draw_move(draw, 30, 20, &reason) &&
+              draw_rotate(draw, acos(-1) / 2, &reason) && draw_scale(draw, 2, 4, &reason) &&
+              draw_clip(draw, (double[]){ 0, 0, 5, 10 }, &reason) && draw_from_pixels(draw, m);
+    // (5, 10) is scaled to (10, 40), turned to (-40, 10), and moved to (-10, 30)
+    double scale = (double)draw_frame(draw).scale, x = -10 * scale, y = 30 * scale;
+    check(ok && fabs(m[0] * x + m[2] * y + m[4] - 5) < 1e-4 && fabs(m[1] * x + m[3] * y + m[5] - 10) < 1e-4,
+          "pixels are found in units that are turned", "somewhere else");
+    PixelBox clip = draw_visible(draw);
+    check(clip.left == 0 && fabs((double)clip.right - 30 * scale) <= 1 && fabs((double)clip.top - 20 * scale) <= 1 &&
+              fabs((double)clip.bottom - 30 * scale) <= 1,
+          "what can be seen is known in pixels", "something else");
+    ok = draw_pop(draw, &reason) && draw_scale(draw, 0, 1, &reason);
+    check(ok && !draw_from_pixels(draw, m), "nothing is found in a line", "it is");
+}
+
 static void check_batches(Draw *draw) {
     const char *reason = "";
     bool        ok     = true;
@@ -269,6 +288,7 @@ int main(void) {
     Draw *draw = draw_create(&app);
     check_mistakes(draw);
     check_stack(draw);
+    check_back(draw);
     check_batches(draw);
     check_same(draw);
     draw_destroy(draw);

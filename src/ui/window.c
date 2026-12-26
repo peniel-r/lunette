@@ -525,8 +525,7 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
             window_mouse_move(window, x, y);
             return true;
         case WM_MOUSELEAVE:
-            window->hot = nullptr;
-            window_redraw(window, false);
+            window_set_hot(window, nullptr);
             return true;
         case WM_LBUTTONDOWN:
             if (!press_canvas(window, 0, true, x, y)) {

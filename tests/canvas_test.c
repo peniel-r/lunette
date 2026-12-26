@@ -153,7 +153,8 @@ static CallStatus test_wheel(Call *call) {
 
 // Moves the mouse to this place in the canvas
 static CallStatus test_move(Call *call) {
-    const Control *control = canvas_of(call)->control;
+    Control *control  = canvas_of(call)->control;
+    newest(call)->hot = control; // Otherwise Windows would be asked for the real mouse, which is not there
     PostMessageW(newest(call)->handle, WM_MOUSEMOVE, 0,
                  point_of(newest(call), control->box.x + (float)call->arguments[0].number,
                           control->box.y + (float)call->arguments[1].number));
@@ -216,6 +217,15 @@ static const Module TEST_MODULE = { .name           = "test",
 #define UNTIL                                                                                                          \
     "local function until_true(f) local t = time.now() while not f() do time.sleep(0.005)\n"                           \
     "if time.now() - t > 5 then error('it takes too long', 2) end end end\n"
+
+// A canvas of 200 x 100, `frame` waits until all that is wanted is shown
+#define LAYOUT                                                                                                         \
+    "local function canvas(f, more) local all = { width = 200, height = 100, background = '#000000', animated = "      \
+    "false, on_frame = f } for k, v in pairs(more or {}) do all[k] = v end return ui.canvas(all) end\n"                \
+    "local function frame() wait() repeat time.sleep(0.03) until test.shown() ~= 0 and not test.is_running() end\n"    \
+    "local function is_at(p, x, y, width, height) local all = { p.x - x, p.y - y, p.width - width, p.height - "        \
+    "height } for i = 1, 4 do if math.abs(all[i]) > 0.6 then error(('at %g, %g, %g x %g'):format(p.x, p.y, p.width, "  \
+    "p.height), 2) end end end\n"
 
 #define SHADERS                                                                                                        \
     "local function load(data) assert(fs.write(ROOT .. 'in/x.dxil', data)) return gpu.load_shader(ROOT .. "            \
@@ -703,6 +713,188 @@ static const Script SCRIPTS[] = {
       "down(TAB) up(TAB) down(ESCAPE) up(ESCAPE) wait() same(table.concat(log, ' '), 'Tab+ Tab-') "
       "same(c:is_mouse_captured(), false) down(ESCAPE) up(ESCAPE) wait() same(log[3], 'Escape+') w:close()",
       nullptr },
+    { "boxes of a layout, and where they are",
+      PIXEL LAYOUT
+      "local places local c = canvas(function(g) places = g:layout { row = true, padding = 10, gap = 10,\n"
+      "{ id = 'a', width = 30, height = 20, background = '#ff0000' },\n"
+      "{ id = 'b', width = 'grow', height = 'grow', padding = 5, background = '#00ff00',\n"
+      "{ id = 'c', width = 10, height = 10, background = '#0000ff' } } } end) local w = open { c } frame()\n"
+      "is_at(places.a, 10, 10, 30, 20) is_at(places.b, 50, 10, 140, 80) is_at(places.c, 55, 15, 10, 10)\n"
+      "same(pixel(20, 20), '#ff0000') same(pixel(100, 80), '#00ff00') same(pixel(60, 20), '#0000ff') "
+      "same(pixel(5, 5), '#000000') w:close()",
+      nullptr },
+    { "a layout in a part of the canvas, and two of them",
+      PIXEL LAYOUT
+      "local one, two, three local c = canvas(function(g) one = g:layout({ id = 'x', background = '#ff0000' }, 50, "
+      "20, 100, 30)\n"
+      "two = g:layout({ id = 'x' }, 50, 20) g:move(10, 10) g:scale(2) three = g:layout { id = 'x', width = 20, height "
+      "= 'fit', { height = 7 } } end)\n"
+      "local w = open { c } frame() is_at(one.x, 50, 20, 100, 30) is_at(two.x, 50, 20, 150, 80) is_at(three.x, 0, 0, "
+      "20, 7) same(pixel(60, 30), '#ff0000') same(pixel(45, 30), '#000000') w:close()",
+      nullptr },
+    { "the edge and the corners of a box",
+      PIXEL LAYOUT
+      "local c = canvas(function(g) g:layout { background = '#ff0000', border = '#0000ff', line = 4, radius = 20 } "
+      "end) local w = open { c } frame()\n"
+      "same(pixel(1, 50), '#0000ff') same(pixel(5, 50), '#ff0000') same(pixel(0, 0), '#000000') w:close()",
+      nullptr },
+    { "texts of a layout",
+      PIXEL CHANNEL LAYOUT
+      "local places, size local c = canvas(function(g) size = g:text_size('Hello', { size = 20, bold = true })\n"
+      "places = g:layout { color = '#ff0000', size = 20, bold = true, { id = 'a', text = 'Hello' }, { id = 'b', color "
+      "= '#0000ff', width = 40, size = 10, bold = false, text = 'some words that wrap' } } end) local w = open { c } "
+      "frame()\n"
+      "is_at(places.a, 0, 0, size[1], size[2]) assert(places.b.height > 25 and places.b.y == places.a.height)\n"
+      "assert(count(0, 200) > 50) assert(count(2, 200) > 20) same(count(1, 100), 0) w:close()",
+      nullptr },
+    { "texts without a color have the one of the window",
+      CHANNEL LAYOUT
+      "local c = canvas(function(g) g:layout { text = 'Hello', size = 30 } end) c:on_frame(function(g) g:rect(0, 0, "
+      "200, 100, '#808080') g:layout { text = 'Hello', size = 30 } end) local w = open { c } frame()\n"
+      "assert(count(0, 200) > 50 or 200 * 100 - count(0, 60) > 50) w:close()",
+      nullptr },
+    { "a picture in a box",
+      PIXEL LAYOUT PNG
+      "assert(fs.write(ROOT .. 'in/four.png', FOUR)) local p = assert(gpu.load_picture(ROOT .. 'in/four.png', false)) "
+      "local places\n"
+      "local c = canvas(function(g) places = g:layout { { id = 'a', picture = p }, { id = 'b', picture = p, width = "
+      "40 }, { id = 'c', picture = p, height = 10 }, { id = 'd', picture = p, width = 10, height = 8 } } end) local w "
+      "= open { c } frame()\n"
+      "is_at(places.a, 0, 0, 2, 2) is_at(places.b, 0, 2, 40, 40) is_at(places.c, 0, 42, 10, 10) is_at(places.d, 0, "
+      "52, 10, 8) same(pixel(10, 12), '#ff0000') same(pixel(30, 12), '#00ff00') w:close()",
+      nullptr },
+    { "a box under the mouse",
+      PIXEL LAYOUT
+      "local n = 0 local c = canvas(function(g) n = n + 1 g:layout { row = true, { width = 50, height = 50, "
+      "background = '#ff0000', hover = '#00ff00', { width = 20, height = 20, background = '#0000ff' } }, { width = "
+      "50, height = 50, hover = '#ffffff' } } end) local w = open { c } frame()\n"
+      "same(pixel(40, 40), '#ff0000') test.move(40, 40) frame() same(pixel(40, 40), '#00ff00') local before = n\n"
+      "test.move(41, 41) test.move(10, 10) wait() time.sleep(0.05) same(n, before) same(pixel(40, 40), '#00ff00')\n"
+      "test.move(60, 10) frame() same(pixel(40, 40), '#ff0000') same(pixel(60, 10), '#ffffff')\n"
+      "test.message(0x2A3, 0, 0) frame() same(pixel(60, 10), '#000000') w:close()",
+      nullptr },
+    { "a box that appears under the mouse",
+      PIXEL LAYOUT
+      "local on = false local c = canvas(function(g) if on then g:layout { background = '#ff0000', hover = '#00ff00' "
+      "} end end) local w = open { c } frame() test.move(10, 10) wait() on = true c:redraw() frame() frame()\n"
+      "same(pixel(10, 10), '#00ff00') w:close()",
+      nullptr },
+    { "clicks on boxes",
+      LAYOUT
+      "local log = {} local function say(t) return function(...) same(select('#', ...), 0) log[#log + 1] = t end end\n"
+      "local c = canvas(function(g) g:layout { { height = 30, width = 100, on_click = say('a'), { text = 'inside' } "
+      "}, { height = 30, width = 100, background = '#ff0000', on_click = say('b'), { width = 20, height = 20, "
+      "on_click = say('c') } } } end, { "
+      "on_button = function(b, down) log[#log + 1] = b .. (down and '+' or '-') end })\nlocal w = open { c } frame()\n"
+      "test.click('#16', 5, 5) test.click('#16', 90, 40) test.click('#16', 5, 35) test.click('#16', 5, 80) wait() "
+      "same(table.concat(log, ' '), 'a b c left+ left-')\n"
+      "log = {} local p = test.place() local function at(x, y) return (p[2] + y) * 65536 + p[1] + x end\n"
+      "test.message(0x201, 1, at(5, 5)) test.message(0x202, 0, at(5, 80)) test.message(0x201, 1, at(5, 80)) "
+      "test.message(0x202, 0, at(5, 5)) wait() same(table.concat(log, ' '), 'left+ left-')\n"
+      "log = {} test.message(0x201, 1, at(5, 5)) test.message(0x215, 0, 0) test.message(0x202, 0, at(5, 5)) wait() "
+      "same(#log, 0) w:close()",
+      nullptr },
+    { "a click reaches only what is on top",
+      LAYOUT
+      "local log = {} local function say(t) return function() log[#log + 1] = t end end local cover = '#ff0000'\n"
+      "local c = canvas(function(g) g:layout { on_click = say('under') } g:layout({ background = cover, { text = 'x' "
+      "} }, 0, 0, 50, 50) end) local w = open { c } frame()\n"
+      "test.click('#16', 10, 10) test.click('#16', 60, 10) wait() same(table.concat(log, ' '), 'under') cover = nil "
+      "c:redraw() frame() test.click('#16', 10, 10) wait() same(#log, 2) w:close()",
+      nullptr },
+    { "the function that belongs to the last frame is called",
+      LAYOUT
+      "local n, got = 0 local c = canvas(function(g) n = n + 1 local mine = n g:layout { on_click = function() got = "
+      "mine end } end, { animated = true }) local w = open { c } frame() for _ = 1, 10 do got = nil test.click('#16', "
+      "5, 5) "
+      "wait() assert(got and got >= n - 3, got) time.sleep(0.02) end w:close()",
+      nullptr },
+    { "clicks in a layout that is turned",
+      LAYOUT
+      "local log = {} local c = canvas(function(g) g:move(100, 20) g:rotate(90) g:scale(2) g:layout({ { width = 20, "
+      "height = 10, on_click = function() log[#log + 1] = 'x' end } }, 0, 0, 30, 30) end) local w = open { c } "
+      "frame()\n"
+      "test.click('#16', 90, 50) wait() same(#log, 1) test.click('#16', 110, 50) test.click('#16', 90, 70) "
+      "test.click('#16', 70, 50) wait() same(#log, 1) w:close()",
+      nullptr },
+    { "a box that scrolls",
+      PIXEL LAYOUT
+      "local places, wheel, rows = {}, 0, 10 local c = canvas(function(g) local list = { id = 'list', scroll = true, "
+      "width = 100, height = 60 }\n"
+      "for i = 1, rows do list[i] = { id = i .. '', height = 20, width = 'grow', background = i % 2 == 0 and "
+      "'#ff0000' or '#0000ff' } end places = g:layout { padding = 10, list } end, { "
+      "on_wheel = function(_, dy) wheel = wheel + dy end })\nlocal w = open { c } frame() is_at(places.list, 10, 10, "
+      "100, "
+      "60) is_at(places['1'], 10, 10, 100, 20) same(pixel(20, 15), '#0000ff') same(pixel(20, 75), '#000000')\n"
+      "test.move(20, 20) wait() test.wheel(-120, false) frame() local y = places['1'].y assert(y < 10, y) "
+      "same(pixel(20, 5), '#000000')\n"
+      "for _ = 1, 20 do test.wheel(-120, false) end frame() is_at(places['10'], 10, 50, 100, 20) same(pixel(20, 75), "
+      "'#000000') same(pixel(20, 60), '#ff0000') same(wheel, 0)\n"
+      "rows = 4 c:redraw() frame() is_at(places['4'], 10, 50, 100, 20) for _ = 1, 20 do test.wheel(120, false) end "
+      "frame() is_at(places['1'], 10, 10, 100, 20) test.move(150, 20) wait() test.wheel(120, false) wait() "
+      "same(wheel, -1) w:close()",
+      nullptr },
+    { "boxes that scroll in each other, and one that forgets",
+      LAYOUT
+      "local places, on = {}, true local c = canvas(function(g) places = g:layout { id = 'outer', scroll = true, "
+      "on and { id = 'inner', scroll = true, width = 100, height = 50, { id = 'a', height = 70 } } or { height = 50 "
+      "}, { id = 'b', height = 100 } } end) local w = open { c } frame() is_at(places.a, 0, 0, 0, 70)\n"
+      "test.move(10, 10) wait() for _ = 1, 3 do test.wheel(-120, false) end frame() same(places.a.y - "
+      "places.inner.y, -20) is_at(places.inner, 0, -50, 100, 50)\n"
+      "test.wheel(120, false) frame() is_at(places.inner, 0, 0, 100, 50) same(places.a.y, -20) test.wheel(120, "
+      "false) frame() is_at(places.a, 0, 0, 0, 70)\n"
+      "test.wheel(-120, false) frame() same(places.a.y, -20) on = false c:redraw() frame() on = true c:redraw() "
+      "frame() is_at(places.a, 0, 0, 0, 70) w:close()",
+      nullptr },
+    { "what scrolls out of sight hears no clicks",
+      LAYOUT
+      "local n = 0 local c = canvas(function(g) g:layout { { scroll = true, width = 100, height = 30, { width = 50, "
+      "height = 90, on_click = function() n = n + 1 end } } } end) local w = open { c } frame() test.click('#16', 5, "
+      "20) test.click('#16', 5, 40) wait() same(n, 1) w:close()",
+      nullptr },
+    { "wrong boxes, by their place",
+      LAYOUT
+      "local function reason(box) local e local c = canvas(function(g) local ok, why = pcall(g.layout, g, box) e = "
+      "ok and 'accepted' or tostring(why) end) local w = open { c } frame() w:close() return e end\n"
+      "for _, try in ipairs { { { { width = 'wide' } }, 'box[1].width must be a number, \"grow\" or \"fit\"' }, { { "
+      "{}, { {}, { background = 'red' } } }, 'box[2][2].background: a color is like' }, { { { colour = 1 } }, 'box[1] "
+      "has no field' }, { { { text = 'a', {} } }, 'box[1] has a text, so it cannot have boxes' }, { { { width = -1 } "
+      "}, 'box[1]: sizes must be' }, { { align = 'middle' }, 'box.align must be' }, { { valign = 'left' }, "
+      "'box.valign must be' }, { { { padding = 0/0 } }, 'box[1]: padding and gap' }, { { { id = 'a' }, { id = 'a' } "
+      "}, 'two boxes have the id \"a\"' }, { { { scroll = true, height = 'fit' } }, 'box[1]: a box that scrolls' }, "
+      "{ { { radius = -1, background = '#ff0000' } }, 'box[1]: a size must not be negative' }, { { { text = 'a', "
+      "size = 0 } }, 'box[1]: the size of a text' }, { { { width = 1e9 } }, 'box[1]: sizes must be' }, { { hover = 'x' "
+      "}, 'box.hover: a color' }, { { border = '' }, 'box.border: a color' }, { { color = '' }, 'box.color: a color' "
+      "}, { 3, 'box must be Box, got number' }, { { { text = 'a', scroll = true } }, 'box[1] has a text' } } do\n"
+      "local got = reason(try[1]) assert(got:find(try[2], 1, true), got) end\n"
+      "local many = {} for i = 1, 2001 do many[i] = {} end assert(reason(many):find('at most 2,000 boxes')) "
+      "assert(reason { text = ('a\\n'):rep(9000) }:find('8,000 lines'))",
+      nullptr },
+    { "a layout that fails leaves the painter as it was",
+      LAYOUT
+      "local all = {} local c = canvas(function(g) g:rotate(45) for i = 1, 100 do all[i] = tostring(select(2, "
+      "pcall(g.layout, g, { { scroll = true, height = 10, {} } }))) end all[101] = tostring(select(2, pcall(g.pop, "
+      "g))) end)\n"
+      "local w = open { c } frame() assert(all[100]:find('box[1]: a clip cannot be rotated', 1, true), all[100]) "
+      "assert(all[101]:find('there was no push')) w:close()",
+      nullptr },
+    { "a layout after its frame",
+      LAYOUT "local kept local c = canvas(function(g) kept = g end) local w = open { c } "
+             "frame() w:close() kept:layout {}",
+      "it is closed" },
+    { "a layout of a thousand boxes with texts",
+      LAYOUT
+      "local places local c = canvas(function(g) local rows = { scroll = true } for i = 1, 333 do rows[i] = { id = i "
+      ".. '', row = true, width = 'grow', gap = 5, on_click = function() end, { text = 'row ' .. i }, { width = "
+      "'grow' } } end places = g:layout(rows) end) local w = open { c } frame() assert(places['333'].y > 3000) "
+      "w:close()",
+      nullptr },
+    { "a layout with a picture that is closed",
+      LAYOUT PNG
+      "assert(fs.write(ROOT .. 'in/four.png', FOUR)) local p = assert(gpu.load_picture(ROOT .. 'in/four.png')) "
+      "p:close() local e local c = canvas(function(g) e = select(2, pcall(g.layout, g, { { picture = p } })) end) "
+      "local w = open { c } frame() assert(tostring(e):find('box[1].picture must be Picture', 1, true), e) w:close()",
+      nullptr },
     { "a slider that is let go over a canvas",
       "local n, c = 0 c = ui.canvas { width = 200, height = 100, on_button = function() n = n + 1 end }\n"
       "local s = ui.slider { min = 0, max = 100, value = 0 } local w = open { s, c } wait() local p = test.place() "
@@ -813,6 +1005,14 @@ int main(int argc, char **argv) {
                 "g:rect(n, 0, 9, 9, '#ffffff') end } })\nwhile n < 2 do time.sleep(0) end w:close() "
                 "collectgarbage()",
                 60, 120);
+        }
+        if (argc < 2) {
+            check_growth(&running,
+                         "local c, n = nil, 0 c = ui.canvas { on_frame = function(g) n = n + 1 g:layout { scroll = "
+                         "true, { text = 'row ' .. n, on_click = function() c:redraw() end } } end } local w = "
+                         "ui.window({ title = 'x' }, { c })\nwhile n < 3 do time.sleep(0) end w:close() c = nil "
+                         "collectgarbage()",
+                         60, 360); // With 120, what the driver keeps for a while looks like a leak now and then
         }
         run_script(&running, &(Script){ "garbage is collected", "collectgarbage() collectgarbage()", nullptr });
         running_check(&running, nullptr, 0); // That no memory is left

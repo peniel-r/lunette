@@ -158,6 +158,10 @@ static void check_descriptions(void) {
                                                   { "Empty", "", "." },
                                                   { "End", "name: string,", "." },
                                                   { "Late", "run: function", "." },
+                                                  { "Tree", "size: number|string, ...: Tree", "." },
+                                                  { "Middle", "...: string, size: number", "." },
+                                                  { "Lists", "...: string[]", "." },
+                                                  { "Calls", "...: function", "." },
                                                   {} };
     static const Module            MODULE     = { .name = "test", .types = TYPES, .uses = USES, .records = RECORDS };
     static const char *const       RIGHT[][3] = {
@@ -171,6 +175,7 @@ static void check_descriptions(void) {
         { "f", "a: Item, b: Number[]", "Item" },
         { "f", "a: Used[]", "Used" },
         { "f", "a: string[][], b?: function, c?: Late", "integer[][]" },
+        { "f", "a: Tree, b?: number|string", "Tree{}" },
     };
     static const char *const WRONG[][3] = {
         { "", "", "" },
@@ -213,6 +218,12 @@ static void check_descriptions(void) {
         { "f", "a: Bad", "" },
         { "f", "a: Empty", "" },
         { "f", "a: End", "" },
+        { "f", "a: Middle", "" },
+        { "f", "a: Lists", "" },
+        { "f", "a: Calls", "" },
+        { "f", "a: string|number", "" },
+        { "f", "a: number|string[]", "" },
+        { "f", "", "number|string" },
         { "f", "", "Bad[]" },
         { "f", "", "any" },
     };
@@ -321,6 +332,7 @@ static CallStatus test_wrong_result(Call *call) {
 static const RecordType TEST_RECORDS[] = {
     { "Thing", "name: string, size?: integer, tags?: string[], inside?: Thing[], notes?: number{}", "." },
     { "Holder", "buffer: Tool", "." },
+    { "Tree", "name?: string, size?: number|string, ...: Tree", "." },
     {},
 };
 static void destroy_tool(void *object) {
@@ -346,6 +358,8 @@ static CallStatus test_holds(Call *call) {
 
 static const Function TEST_FUNCTIONS[] = {
     { "thing", test_same, "thing: Thing", "Thing", nullptr, "." },
+    { "tree", test_same, "tree: Tree", "Tree", nullptr, "." },
+    { "size", do_nothing, "size: number|string", "", nullptr, "." },
     { "things", test_same, "things: Thing[]", "Thing[]", nullptr, "." },
     { "texts", test_same, "texts: string[]", "string[]", nullptr, "." },
     { "rows", test_same, "rows: string[][]", "string[][]", nullptr, "." },
@@ -469,6 +483,27 @@ static const struct {
       "too many tables in each other" },
     { "metamethods play no part",
       "assert(not pcall(test.thing, setmetatable({}, { __index = function() return 'a' end })))", nullptr },
+    { "a record with others in its list",
+      "local t = test.tree { name = 'a', { name = 'b' }, { size = 2, {}, { name = 'c' } } }\n"
+      "assert(#t == 2 and t.name == 'a' and t[1].name == 'b' and #t[1] == 0 and t[2].size == 2 and #t[2] == 2)\n"
+      "assert(t[2][2].name == 'c' and t[2]['...'] == nil and next(test.tree {}) == nil)",
+      nullptr },
+    { "a wrong value in the list of a record", "test.tree { {}, { {}, 'a' } }", "tree[2][2] must be Tree, got string" },
+    { "a wrong field in the list of a record", "test.tree { {}, { { name = 3 } } }",
+      "tree[2][1].name must be string, got number" },
+    { "a gap in the list of a record", "test.tree { {}, nil, {} }", "bad argument #1 to 'tree' (tree" },
+    { "a key of the list that is not its next number", "test.tree { [2] = {} }",
+      "tree has values in its list that are not from 1 on without gaps" },
+    { "a fraction as a key of a record", "test.tree { [1.5] = {} }",
+      "tree has values in its list that are not from 1 on without gaps" },
+    { "a field with the name of the list", "test.tree { ['...'] = {} }", "tree has no field '...'" },
+    { "a record whose list contains itself", "local t = {} t[1] = t test.tree(t)", "too many tables in each other" },
+    { "a number or a text",
+      "local t = test.tree { size = 'grow' } assert(t.size == 'grow') assert(test.tree { size = 1.5 }.size == 1.5)\n"
+      "assert(test.tree { size = '10' }.size == '10') test.size(1) test.size('a')",
+      nullptr },
+    { "neither a number nor a text", "test.tree { size = true }", "tree.size must be number|string, got boolean" },
+    { "no number and no text", "test.size()", "size must be number|string, got no value" },
     { "an object in a record", "assert(test.holds { buffer = test.tool() })", nullptr },
     { "a closed object in a record", "local t = test.tool() t:close() test.holds { buffer = t }",
       "holder.buffer must be Tool, got Tool" },

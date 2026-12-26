@@ -78,6 +78,9 @@ static const char *plain_name(const Parameter *parameter, ValueKind kind) {
 }
 
 const char *parameter_type_name(const Parameter *parameter, char buffer[static 64]) {
+    if (parameter->takes_text) {
+        return "number|string";
+    }
     if (parameter->kind != VALUE_LIST && parameter->kind != VALUE_MAP) {
         return plain_name(parameter, parameter->kind);
     }
@@ -86,11 +89,17 @@ const char *parameter_type_name(const Parameter *parameter, char buffer[static 6
     return buffer;
 }
 
+bool parameter_matches(const Parameter *parameter, ValueKind kind) {
+    return kind == parameter->kind || (kind == VALUE_NONE && parameter->optional) ||
+           (kind == VALUE_INTEGER && parameter->kind == VALUE_NUMBER) || (kind == VALUE_TEXT && parameter->takes_text);
+}
+
 Parameter parameter_item(const Parameter *parameter) {
     Parameter item = *parameter;
     item.kind      = parameter->lists > 0 ? VALUE_LIST : parameter->item;
     item.lists     = 0;
     item.optional  = false;
+    item.is_rest   = false;
     return item;
 }
 
@@ -143,6 +152,11 @@ static bool find_plain_type(const Module *module, Text name, Records *records, P
 }
 
 static bool find_type(const Module *module, Text name, Records *records, Parameter *parameter) {
+    if (text_equals(name, "number|string")) {
+        parameter->kind       = VALUE_NUMBER;
+        parameter->takes_text = true;
+        return true;
+    }
     parameter->lists    = cut_end(&name, "[][]");
     ValueKind container = parameter->lists > 0 || cut_end(&name, "[]") ? VALUE_LIST
                           : cut_end(&name, "{}")                       ? VALUE_MAP
@@ -162,6 +176,18 @@ static bool parse_parameter(const Module *module, Text text, Records *records, P
     parameter->name     = text_cut(&text, ':');
     parameter->optional = cut_end(&parameter->name, "?");
     return is_name(parameter->name) && find_type(module, text_trim(text), records, parameter);
+}
+
+// "...: type"
+static bool parse_rest(const Module *module, Text text, Records *records, Parameter *parameter) {
+    parameter->name    = text_cut(&text, ':');
+    parameter->is_rest = true;
+    if (!text_equals(parameter->name, "...") || !find_plain_type(module, text_trim(text), records, parameter)) {
+        return false;
+    }
+    parameter->item = parameter->kind;
+    parameter->kind = VALUE_LIST;
+    return parameter->item < VALUE_FUNCTION;
 }
 
 bool record_parse(const Module *module, const RecordType *type, Records *records, const Record **record, Error *error) {
@@ -187,7 +213,12 @@ bool record_parse(const Module *module, const RecordType *type, Records *records
     bool ok        = type->help[0] != 0 && is_name(text_of(type->name));
     for (; new->count < count && ok; new->count++) {
         Parameter *field = &new->fields[new->count];
-        ok               = parse_parameter(module, text_cut(&rest, ','), records, field) && field->kind != VALUE_ANY;
+        Text       text  = text_cut(&rest, ',');
+        if (new->count == count - 1 && text.length >= 3 && memcmp(text.data, "...", 3) == 0) {
+            ok = parse_rest(module, text, records, field);
+        } else {
+            ok = parse_parameter(module, text, records, field) && field->kind != VALUE_ANY;
+        }
     }
     return ok || error_set(error, "invalid", "describe", "%s.%s has a wrong description", module->name, type->name);
 }

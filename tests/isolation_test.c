@@ -29,7 +29,7 @@ static void destroy_nothing(void *) {}
 
 static const ObjectType  BOX       = { .name = "Box", .destroy = destroy_nothing };
 static const ObjectType *TYPES[]   = { &BOX, nullptr };
-static const RecordType  RECORDS[] = { { "Point", "x: number, y?: number, names?: string[]", "A place." }, {} };
+static const RecordType  RECORDS[] = { { "Point", "x: number, y?: number|string, names?: string[]", "A place." }, {} };
 static CallStatus        nothing(Call *) {
     return CALL_OK;
 }
@@ -50,9 +50,10 @@ static const Module *const ONE[]  = { &MODULE };
 static void write_all(WireWriter *writer) {
     Value names[] = { value_text(text_of("one")), value_text((Text){ "t\0wo", 4 }) };
     Value point[] = { value_number(1.5), {}, value_list(VALUE_LIST, names, 2) };
+    Value other[] = { value_number(2), value_text(text_of("grow")), {} };
     Value map[]   = { value_text(text_of("Accept")), value_text(text_of("")) };
     Value lists[] = { value_list(VALUE_LIST, names, 2), value_list(VALUE_LIST, nullptr, 0) };
-    Value again[] = { value_list(VALUE_RECORD, point, 3), value_list(VALUE_RECORD, point, 3) };
+    Value again[] = { value_list(VALUE_RECORD, point, 3), value_list(VALUE_RECORD, other, 3) };
     Value all[]   = { value_boolean(true),
                       value_integer(INT64_MIN),
                       value_number(-0.25),
@@ -85,7 +86,7 @@ static void check_values(const WireTable *table, Arena *arena) {
     ok = ok && v[4].list.items[0].number == 1.5 && v[4].list.items[1].kind == VALUE_NONE &&
          text_same(v[4].list.items[2].list.items[1].text, (Text){ "t\0wo", 4 });
     ok = ok && text_equals(v[5].list.items[0].text, "Accept") && v[6].list.count == 2 &&
-         v[7].list.items[1].list.count == 0;
+         text_equals(v[6].list.items[1].list.items[1].text, "grow") && v[7].list.items[1].list.count == 0;
     check(ok, "all kinds of values arrive as they were", "they do not");
 
     // Each byte wrong once, each length once, then many at random. AddressSanitizer looks for what is read beside it

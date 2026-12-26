@@ -311,6 +311,25 @@ bool draw_clip(Draw *draw, const double box[static 4], const char **reason) {
     return true;
 }
 
+PixelBox draw_visible(const Draw *draw) {
+    return draw->states[draw->depth].clip;
+}
+
+bool draw_from_pixels(const Draw *draw, double m[static 6]) {
+    const Matrix *to   = &draw->states[draw->depth].matrix;
+    double        area = to->a * to->d - to->b * to->c;
+    if (!(fabs(area) > 1e-9 * hypot(to->a, to->b) * hypot(to->c, to->d)) || !isfinite(1 / area)) {
+        return false;
+    }
+    m[0] = to->d / area;
+    m[1] = -to->b / area;
+    m[2] = -to->c / area;
+    m[3] = to->a / area;
+    m[4] = -(m[0] * to->x + m[2] * to->y);
+    m[5] = -(m[1] * to->x + m[3] * to->y);
+    return true;
+}
+
 // ---- Shapes
 
 typedef struct {

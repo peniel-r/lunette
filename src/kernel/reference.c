@@ -60,8 +60,15 @@ static bool write_records(FILE *file, const Module *module, Records *records, Er
         }
         fprintf(file, "\n### %s\n\n%s\n\n", type->name, type->help);
         for (int i = 0; i < record->count; i++) {
+            char             buffer[64];
+            const Parameter *field = &record->fields[i];
+            Parameter        item  = parameter_item(field);
+            if (field->is_rest) {
+                fprintf(file, "- `[1]`, `[2]`, …: `%s`\n", parameter_type_name(&item, buffer));
+                continue;
+            }
             fputs("- `", file);
-            write_parameter(file, &record->fields[i]);
+            write_parameter(file, field);
             fputs("`\n", file);
         }
     }
@@ -154,7 +161,8 @@ static bool write_all(FILE *file, const Module *const *modules, size_t count, Wr
 bool reference_write_markdown(FILE *file, const Module *const *modules, size_t count, Error *error) {
     fputs("# Reference\n\nEvery function that apps can use. [guide.md](guide.md) explains how they work together, and "
           "what there is of Lua itself. Written by `lunette doc reference`.\n\n"
-          "- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys.\n"
+          "- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys. "
+          "`number|string` takes both.\n"
           "- **Or `nil` and an error**: the error is a table with `code`, `message`, `op` and `os`. See "
           "[Errors](guide.md#errors).\n"
           "- **Waits**: other tasks run meanwhile. Works only inside of a task: not in `table.sort`, `string.gsub`, a "
@@ -236,7 +244,13 @@ static bool write_typed_module(FILE *file, const Module *module, Records *record
         }
         fprintf(file, "\n---%s\n---@class %s\n", type->help, type->name);
         for (int i = 0; i < record->count; i++) {
+            char      buffer[64];
+            Parameter item = parameter_item(&record->fields[i]);
             fputs("---@field ", file);
+            if (record->fields[i].is_rest) {
+                fprintf(file, "[integer] %s\n", parameter_type_name(&item, buffer));
+                continue;
+            }
             write_text(file, record->fields[i].name);
             fputs(record->fields[i].optional ? "? " : " ", file);
             write_typed_name(file, &record->fields[i]);

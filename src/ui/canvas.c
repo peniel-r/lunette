@@ -1,6 +1,7 @@
 #include "ui/canvas.h"
 #include "base/log.h"
 #include "gpu/driver.h"
+#include "ui/arrange.h"
 
 #include <math.h>
 
@@ -29,11 +30,22 @@ static void ask(CanvasView *view) {
     }
 }
 
-void canvas_redraw(Control *control) {
-    CanvasView *view = control->canvas;
-    view->is_wanted  = true;
-    view->is_stopped = false;
+void canvas_want(CanvasView *view) {
+    view->is_wanted = true;
     ask(view);
+}
+
+void canvas_redraw(Control *control) {
+    control->canvas->is_stopped = false;
+    canvas_want(control->canvas);
+}
+
+CanvasView *canvas_of_draw(const Ui *ui, const Draw *draw) {
+    CanvasView *view = ui->canvases;
+    while (view != nullptr && view->draw != draw) {
+        view = view->next;
+    }
+    return view != nullptr && view->is_running ? view : nullptr;
 }
 
 void canvas_set_animated(Control *control, bool on) {
@@ -132,6 +144,7 @@ static void frame_ended(void *user, bool ok) {
         view->is_current = false;
     } else if (ok) {
         show(view);
+        canvas_boxes_show(view);
     } else if (view->running == view->on_frame) {
         view->is_stopped = true; // It would fail in every frame
         view->is_current = false;
@@ -139,6 +152,7 @@ static void frame_ended(void *user, bool ok) {
         view->is_wanted  = true; // The function was replaced before it ran
         view->is_current = false;
     }
+    canvas_boxes_drop(view); // Unless they were shown
     ask(view);
     control_release(control);
 }
@@ -161,11 +175,16 @@ static uint32_t background_of(const Control *control) {
 static void begin_frame(CanvasView *view) {
     App *app        = view->control->ui->app;
     view->is_wanted = false;
+    view->layouts   = 0;
+    if (view->control->ui->arranger != nullptr) {
+        arranger_begin_frame(view->control->ui->arranger);
+    }
     glyphs_begin(gpu_glyphs(view->control->ui->gpu));
     draw_begin(view->draw, (float)view->width_px / view->scale, (float)view->height_px / view->scale, view->scale,
                view->has_background ? view->background : background_of(view->control));
     if (view->on_frame == 0) {
         show(view);
+        canvas_boxes_show(view);
         ask(view);
         return;
     }
@@ -295,6 +314,7 @@ void canvas_leave(Control *control) {
         return;
     }
     canvas_let_go(control);
+    canvas_boxes_forget(view);
     gpu_window_destroy(view->window);
     DestroyWindow(view->outer);
     view->window = nullptr;
@@ -374,6 +394,7 @@ void canvas_forget_callbacks(Control *control) {
         callback_release(control->ui->app, *all[i]);
         *all[i] = 0;
     }
+    canvas_boxes_forget(view);
 }
 
 void canvas_destroy(Control *control) {
@@ -388,6 +409,10 @@ void canvas_destroy(Control *control) {
         place = &(*place)->next;
     }
     *place = view->next;
+    if (control->ui->canvases == nullptr) { // It is large
+        arranger_destroy(control->ui->arranger);
+        control->ui->arranger = nullptr;
+    }
     draw_destroy(view->draw);
     app_free(control->ui->app, view, sizeof(*view));
     control->canvas = nullptr;

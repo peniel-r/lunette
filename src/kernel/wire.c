@@ -159,8 +159,7 @@ static Value read_any(WireReader *reader, Arena *arena, const Parameter *paramet
     if (reader->failed || (kind == VALUE_NONE && parameter->optional)) {
         return value;
     }
-    bool is_whole = kind == VALUE_INTEGER && parameter->kind == VALUE_NUMBER; // Results may be
-    if (kind != (uint8_t)parameter->kind && !is_whole) {
+    if (kind > VALUE_ANY || !parameter_matches(parameter, (ValueKind)kind)) {
         reader->failed = true;
         return value;
     }

@@ -77,6 +77,10 @@ bool draw_clip(Draw *draw, const double box[static 4], const char **reason);
 bool draw_rect(Draw *draw, const double box[static 4], double radius, double line, uint32_t color, const char **reason);
 bool draw_circle(Draw *draw, double x, double y, double radius, double line, uint32_t color, const char **reason);
 bool draw_line(Draw *draw, const double ends[static 4], double width, uint32_t color, const char **reason);
+// Where pixels are in the units of here: (p, q) is at (m[0] p + m[2] q + m[4], m[1] p + m[3] q + m[5]). False if all
+// of them are at one place or line, so that nothing can be seen
+bool     draw_from_pixels(const Draw *draw, double m[static 6]);
+PixelBox draw_visible(const Draw *draw); // Of the clip
 // How many pixels a unit has here, in the larger direction
 float draw_scale_of(const Draw *draw);
 // One that was found for draw_scale_of. A color of its own stays

@@ -2,7 +2,7 @@
 
 Every function that apps can use. [guide.md](guide.md) explains how they work together, and what there is of Lua itself. Written by `lunette doc reference`.
 
-- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys.
+- `volume?: number` can be left out. `string[]` is a list, and `string{}` a table with texts as keys. `number|string` takes both.
 - **Or `nil` and an error**: the error is a table with `code`, `message`, `op` and `os`. See [Errors](guide.md#errors).
 - **Waits**: other tasks run meanwhile. Works only inside of a task: not in `table.sort`, `string.gsub`, a finalizer, or a file while `require` runs it. See [Tasks](guide.md#tasks).
 - **Needs**: a capability that app.toml has to list.
@@ -425,9 +425,52 @@ Draws a picture, in its own size if nothing else is said.
 
 Writes a text below `y`. One that stays the same costs as little as a rectangle.
 
+### `Painter:layout(box: Box, x?: number, y?: number, width?: number, height?: number)` → `Place{}`
+
+Arranges and draws boxes that contain others, texts and pictures, in this part of the canvas, or in all of it. Gives the places of those with an `id`, to draw something there. At most 2,000 boxes.
+
 ### `Painter:text_size(text: string, options?: TextOptions)` → `number[]`
 
 Gives the width and the height that a text needs.
+
+### Box
+
+Its other boxes are below each other, or with `row` beside each other. `width` and `height` are a number, `"grow"` for what the others leave, or `"fit"` for as much as is needed, which is the usual. The outermost box and what scrolls grow. `padding` is around what is in it, `gap` between the boxes. `align` is `left`, `center` or `right`, `valign` is `top`, `middle` or `bottom`. With `scroll`, the wheel of the mouse moves what is higher than the box. `hover` is the background while the mouse is there. `border` is the color of its edge, which is `line` thick. A `text` breaks where the box ends. `size`, `bold` and `color` are of texts, also of those in its other boxes. A `picture` fills the box, whose size is that of the picture if nothing else is said. `on_click` runs after the left button was pressed and let go over it. A box needs an `id` if others can come before it, so that it stays scrolled, and to find it in what `layout` gives.
+
+- `id?: string`
+- `row?: boolean`
+- `width?: number|string`
+- `height?: number|string`
+- `min_width?: number`
+- `max_width?: number`
+- `min_height?: number`
+- `max_height?: number`
+- `padding?: number`
+- `gap?: number`
+- `align?: string`
+- `valign?: string`
+- `scroll?: boolean`
+- `background?: string`
+- `hover?: string`
+- `radius?: number`
+- `border?: string`
+- `line?: number`
+- `text?: string`
+- `size?: number`
+- `bold?: boolean`
+- `color?: string`
+- `picture?: Picture`
+- `on_click?: function`
+- `[1]`, `[2]`, …: `Box`
+
+### Place
+
+Where a box is.
+
+- `x: number`
+- `y: number`
+- `width: number`
+- `height: number`
 
 ### PictureOptions
 

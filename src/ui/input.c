@@ -259,8 +259,11 @@ static void set_slider(Control *control, float x) {
                       control->least + (double)((x - track.x) / track.width) * (control->most - control->least));
 }
 
-static void set_hot(Window *window, Control *control) {
+void window_set_hot(Window *window, Control *control) {
     if (window->hot != control) {
+        if (window->hot != nullptr && window->hot->canvas != nullptr) {
+            canvas_mouse_left(window->hot);
+        }
         window->hot = control;
         window_redraw(window, false);
     }
@@ -268,7 +271,7 @@ static void set_hot(Window *window, Control *control) {
 
 void window_mouse_move(Window *window, float x, float y) {
     Control *control = window->dragged;
-    set_hot(window, window_at(window, x, y));
+    window_set_hot(window, window_at(window, x, y));
     Control *canvas = control != nullptr ? control : window->hot;
     if (canvas != nullptr && canvas->canvas != nullptr) {
         if (control_is_enabled(canvas)) {

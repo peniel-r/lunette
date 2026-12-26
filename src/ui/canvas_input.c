@@ -106,14 +106,15 @@ static void set_place(Control *control, float x, float y) {
         input->dy += new_y - input->y;
     }
     input->has_moved = input->has_moved || !input->was_here || new_x != input->x || new_y != input->y;
-    input->was_here  = true;
-    input->x         = new_x;
-    input->y         = new_y;
+    input->was_here = input->is_over = true;
+    input->x                         = new_x;
+    input->y                         = new_y;
 }
 
 void canvas_move(Control *control, float x, float y) {
     if (!input_of(control)->is_captured) {
         set_place(control, x, y);
+        canvas_boxes_hover(control->canvas);
         tell_move(control);
     }
 }
@@ -128,12 +129,22 @@ void canvas_mouse_by(Control *control, double dx, double dy) {
     }
 }
 
+void canvas_mouse_left(Control *control) {
+    input_of(control)->is_over = false;
+    canvas_boxes_hover(control->canvas);
+}
+
 static void tell_button(Control *control, int button, bool is_down) {
     CanvasInput *input = input_of(control);
+    CanvasView  *view  = control->canvas;
     if (input->buttons[button] == is_down) {
         return;
     }
     input->buttons[button] = is_down;
+    if (button == 0 && view->pressed != 0) { // A box has it, from the beginning to the end
+        view->pressed = is_down ? view->pressed : 0;
+        return;
+    }
     post(control, input->on_button,
          (Value[]){ value_text(text_of(BUTTON_NAMES[button])), value_boolean(is_down), value_number(input->x),
                     value_number(input->y) },
@@ -143,6 +154,11 @@ static void tell_button(Control *control, int button, bool is_down) {
 void canvas_button(Control *control, int button, bool is_down, float x, float y) {
     if (!input_of(control)->is_captured) {
         set_place(control, x, y);
+    }
+    if (button == 0 && is_down) {
+        canvas_boxes_press(control->canvas);
+    } else if (button == 0) {
+        canvas_boxes_click(control->canvas);
     }
     tell_button(control, button, is_down);
 }
@@ -156,6 +172,12 @@ bool canvas_has_button_down(const Control *control) {
 }
 
 bool canvas_wheel(Control *control, double dx, double dy) {
+    UINT lines = 3;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    if (canvas_boxes_wheel(control->canvas,
+                           dy * (lines == WHEEL_PAGESCROLL ? 10 : lines) * (double)list_row_height(control->ui))) {
+        return true;
+    }
     if (input_of(control)->on_wheel == 0) {
         return false;
     }

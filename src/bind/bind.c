@@ -49,9 +49,7 @@ void bind_push_error(lua_State *L, const Error *error) {
 }
 
 static bool matches(const Parameter *declared, ValueKind kind) {
-    return kind == declared->kind || (kind == VALUE_NONE && declared->optional) ||
-           (kind == VALUE_INTEGER && declared->kind == VALUE_NUMBER) ||
-           (kind == VALUE_BLOCK && declared->kind == VALUE_TEXT);
+    return parameter_matches(declared, kind) || (kind == VALUE_BLOCK && declared->kind == VALUE_TEXT);
 }
 
 static void push_value(lua_State *L, const Parameter *declared, const Value *value);
@@ -63,6 +61,14 @@ static void push_checked(lua_State *L, const Parameter *declared, const Value *v
     push_value(L, declared, value);
 }
 
+static void push_list(lua_State *L, const Parameter *declared, const Value *value) { // Into the table on top
+    Parameter item = parameter_item(declared);
+    for (size_t i = 0; i < value->list.count; i++) {
+        push_checked(L, &item, &value->list.items[i]);
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+}
+
 static void push_table(lua_State *L, const Parameter *declared, const Value *value) {
     const Value *items  = value->list.items;
     size_t       count  = value->list.count;
@@ -71,6 +77,10 @@ static void push_table(lua_State *L, const Parameter *declared, const Value *val
         lua_createtable(L, 0, declared->record->count);
         for (size_t i = 0; i < count && i < (size_t)declared->record->count; i++) {
             const Parameter *field = &declared->record->fields[i];
+            if (field->is_rest && items[i].kind == VALUE_LIST) {
+                push_list(L, field, &items[i]);
+                continue;
+            }
             lua_pushlstring(L, field->name.data, field->name.length);
             push_checked(L, field, &items[i]);
             lua_rawset(L, -3);
@@ -80,15 +90,14 @@ static void push_table(lua_State *L, const Parameter *declared, const Value *val
     Parameter item = parameter_item(declared);
     int       size = count < INT_MAX ? (int)count : INT_MAX;
     lua_createtable(L, is_map ? 0 : size, is_map ? size / 2 : 0);
-    for (size_t i = 0; i < count; i++) {
-        if (is_map) {
-            lua_pushlstring(L, items[i].text.data, items[i].text.length);
-            push_checked(L, &item, &items[++i]);
-            lua_rawset(L, -3);
-        } else {
-            push_checked(L, &item, &items[i]);
-            lua_rawseti(L, -2, (lua_Integer)i + 1);
-        }
+    if (!is_map) {
+        push_list(L, declared, value);
+        return;
+    }
+    for (size_t i = 0; i < count; i += 2) {
+        lua_pushlstring(L, items[i].text.data, items[i].text.length);
+        push_checked(L, &item, &items[i + 1]);
+        lua_rawset(L, -3);
     }
 }
 
@@ -233,25 +242,54 @@ static int find_field(lua_State *L, const Record *record) {
     key.data = lua_tolstring(L, -2, &key.length);
     for (int i = 0; i < record->count; i++) {
         if (text_same(key, record->fields[i].name)) {
-            return i;
+            return record->fields[i].is_rest ? -1 : i;
         }
     }
     return -1;
 }
 
+static void read_items(lua_State *L, int table, Scheduler *scheduler, const Parameter *parameter, Value *value,
+                       const Place *outer) {
+    Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
+    Parameter item    = parameter_item(parameter);
+    *value            = (Value){ .kind = VALUE_LIST };
+    value->list.count = (size_t)lua_rawlen(L, table);
+    value->list.items = push_items(L, scheduler, value->list.count);
+    for (size_t i = 0; i < value->list.count; i++) {
+        place.index = (lua_Integer)i + 1;
+        lua_rawgeti(L, table, place.index);
+        read_item(L, scheduler, &item, &value->list.items[i], &place);
+    }
+}
+
 static void read_record(lua_State *L, int table, Scheduler *scheduler, const Record *record, Value *value,
                         const Place *outer) {
-    Place place       = { outer, outer->argument, outer->depth + 1, {}, 0 };
-    value->list.count = (size_t)record->count;
-    value->list.items = push_items(L, scheduler, value->list.count);
+    Place place              = { outer, outer->argument, outer->depth + 1, {}, 0 };
+    value->list.count        = (size_t)record->count;
+    value->list.items        = push_items(L, scheduler, value->list.count);
+    const Parameter *last    = &record->fields[record->count - 1];
+    size_t           numbers = 0;
     for (lua_pushnil(L); lua_next(L, table) != 0;) { // read_item takes the value away
         int i = find_field(L, record);
+        if (last->is_rest && lua_type(L, -2) == LUA_TNUMBER) {
+            numbers++;
+            lua_pop(L, 1);
+            continue;
+        }
         if (i < 0) {
             const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : luaL_typename(L, -2);
             luaL_argerror(L, outer->argument, lua_pushfstring(L, "%s has no field '%s'", push_place(L, outer), key));
         }
         place.name = record->fields[i].name;
         read_item(L, scheduler, &record->fields[i], &value->list.items[i], &place);
+    }
+    if (last->is_rest) {
+        if (numbers != (size_t)lua_rawlen(L, table)) {
+            luaL_argerror(L, outer->argument,
+                          lua_pushfstring(L, "%s has values in its list that are not from 1 on without gaps",
+                                          push_place(L, outer)));
+        }
+        read_items(L, table, scheduler, last, &value->list.items[record->count - 1], outer);
     }
     for (int i = 0; i < record->count; i++) {
         if (value->list.items[i].kind == VALUE_NONE && !record->fields[i].optional) {
@@ -264,15 +302,7 @@ static void read_record(lua_State *L, int table, Scheduler *scheduler, const Rec
 
 static void read_list(lua_State *L, int table, Scheduler *scheduler, const Parameter *parameter, Value *value,
                       const Place *outer) {
-    Place     place   = { outer, outer->argument, outer->depth + 1, {}, 0 };
-    Parameter item    = parameter_item(parameter);
-    value->list.count = (size_t)lua_rawlen(L, table);
-    value->list.items = push_items(L, scheduler, value->list.count);
-    for (size_t i = 0; i < value->list.count; i++) {
-        place.index = (lua_Integer)i + 1;
-        lua_rawgeti(L, table, place.index);
-        read_item(L, scheduler, &item, &value->list.items[i], &place);
-    }
+    read_items(L, table, scheduler, parameter, value, outer);
     if (count_keys(L, table) != value->list.count) {
         luaL_argerror(L, outer->argument,
                       lua_pushfstring(L, "%s must be a list, without other keys", push_place(L, outer)));
@@ -366,6 +396,11 @@ static bool read_value(lua_State *L, int index, Scheduler *scheduler, const Para
             value->integer = type == LUA_TNUMBER ? lua_tointegerx(L, index, &ok) : 0;
             break;
         case VALUE_NUMBER:
+            if (type == LUA_TSTRING && parameter->takes_text) {
+                value->kind      = VALUE_TEXT;
+                value->text.data = lua_tolstring(L, index, &value->text.length);
+                return true;
+            }
             value->number = type == LUA_TNUMBER ? lua_tonumberx(L, index, &ok) : 0;
             break;
         case VALUE_TEXT:

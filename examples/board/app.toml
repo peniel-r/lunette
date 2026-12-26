@@ -1,0 +1,4 @@
+name = "board"
+
+# Nothing: an app may always write into its own data folder
+[capabilities]

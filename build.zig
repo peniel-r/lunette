@@ -54,7 +54,9 @@ const lunette_sources: []const []const u8 = &.{
     "src/gpu/polygon.c",
     "src/gpu/shader.c",
     "src/ui/accessible.c",
+    "src/ui/arrange.c",
     "src/ui/canvas.c",
+    "src/ui/canvas_boxes.c",
     "src/ui/canvas_input.c",
     "src/ui/clock.c",
     "src/ui/keys.c",
@@ -78,6 +80,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/log.c",
     "src/modules/net.c",
     "src/modules/notification.c",
+    "src/modules/painter_layout.c",
     "src/modules/pipe.c",
     "src/modules/power.c",
     "src/modules/process.c",
@@ -137,6 +140,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/gpu/shaders/canvas_vertex.dxil",
     "src/render/render.h",
     "src/ui/accessible.h",
+    "src/ui/arrange.h",
     "src/ui/canvas.h",
     "src/ui/clock.h",
     "src/ui/keys.h",
@@ -147,6 +151,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/modules/buffer.h",
     "src/modules/fs.h",
     "src/modules/modules.h",
+    "src/modules/painter.h",
     "src/modules/program.h",
     "src/run.h",
     "src/store.h",
@@ -200,6 +205,7 @@ pub fn build(b: *std.Build) void {
         .linkage = .static,
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
+    const clay_source = b.dependency("clay", .{}).path(""); // One header, for src/ui/arrange.c
     toml.root_module.addCSourceFiles(.{ .root = toml_source, .files = &.{"tomlc17.c"}, .flags = &.{"-std=c11"} });
 
     // Everything but main, compiled once for the program and all tests
@@ -211,6 +217,8 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("src"));
     core.root_module.addIncludePath(lua_source);
     core.root_module.addIncludePath(toml_source);
+    core.root_module.addSystemIncludePath(clay_source);
+    core.root_module.addSystemIncludePath(b.path("build-support/clay"));
     core.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
     core.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
     core.root_module.linkLibrary(lua);
@@ -232,8 +240,8 @@ pub fn build(b: *std.Build) void {
     var found = only == null;
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    const asan = Asan.init(b, lua_source, toml_source, clay_source, sdl_library);
+    for ([_][]const u8{ "accessible", "arrange", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -281,7 +289,7 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "1 file is" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));
@@ -319,14 +327,14 @@ pub fn build(b: *std.Build) void {
 // Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang. Each file is compiled once for all tests
 const Asan = struct {
     b: *std.Build,
-    includes: [4]std.Build.LazyPath,
+    includes: [6]std.Build.LazyPath,
     objects: []std.Build.LazyPath,
     sdl_library: *std.Build.Step.Compile,
 
-    fn init(b: *std.Build, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath, sdl_library: *std.Build.Step.Compile) Asan {
+    fn init(b: *std.Build, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath, clay_source: std.Build.LazyPath, sdl_library: *std.Build.Step.Compile) Asan {
         var self: Asan = .{
             .b = b,
-            .includes = .{ b.path("src"), lua_source, toml_source, b.dependency("sdl", .{}).path("include") },
+            .includes = .{ b.path("src"), lua_source, toml_source, clay_source, b.path("build-support/clay"), b.dependency("sdl", .{}).path("include") },
             .objects = b.allocator.alloc(std.Build.LazyPath, lunette_sources.len + lua_sources.len + 3) catch @panic("OOM"),
             .sdl_library = sdl_library,
         };

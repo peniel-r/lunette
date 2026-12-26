@@ -38,21 +38,22 @@ typedef struct {
 
 // Everything about windows that an app has
 typedef struct {
-    App           *app;
-    Renderer      *renderer; // Created with the first window
-    Style          style;
-    float          line;       // The height of a line of text
-    float          text_scale; // As set in Windows for accessibility
-    int            last_id;
-    bool           has_com; // Screen readers need it on this thread
-    Window        *first;
-    CanvasView    *canvases;
-    HWINEVENTHOOK  desktop_hook; // As long as a window is on the desktop
-    struct Gpu    *gpu;          // Created with the first frame of a canvas. It stays until the app ends
-    struct Clock  *clock;        // As well
-    HWND           clock_target;
-    int            gpu_losses;
-    struct Driver *driver; // While it loads
+    App             *app;
+    Renderer        *renderer; // Created with the first window
+    Style            style;
+    float            line;       // The height of a line of text
+    float            text_scale; // As set in Windows for accessibility
+    int              last_id;
+    bool             has_com; // Screen readers need it on this thread
+    Window          *first;
+    CanvasView      *canvases;
+    HWINEVENTHOOK    desktop_hook; // As long as a window is on the desktop
+    struct Gpu      *gpu;          // Created with the first frame of a canvas. It stays until the app ends
+    struct Clock    *clock;        // As well
+    HWND             clock_target;
+    int              gpu_losses;
+    struct Driver   *driver;   // While it loads
+    struct Arranger *arranger; // From the first `layout` to the end of the last canvas
 } Ui;
 
 typedef enum {
@@ -256,6 +257,7 @@ void     window_mouse_move(Window *window, float x, float y);
 bool     window_mouse_down(Window *window, float x, float y, int clicks, bool shift); // False: nothing is there
 void     window_mouse_up(Window *window, float x, float y);
 // A button on a canvas, from 0. False: it is not for one
+void     window_set_hot(Window *window, Control *control); // Where the mouse is. nullptr: outside
 bool     window_canvas_button(Window *window, int button, bool is_down, float x, float y);
 Control *window_canvas(const Window *window);          // That has the keyboard. nullptr: none
 Control *window_captured_canvas(const Window *window); // That has the mouse for itself

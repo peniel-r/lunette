@@ -219,6 +219,15 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 - **Pictures** are PNG or JPEG, read by the codecs of Windows on another thread. `Picture:write` copies from a `buffer` straight into memory that the card reads.
 - **A lost device**, for example after an update of the driver: canvases go on by themselves, pictures and shaders have to be loaded again. Until then they draw nothing, and `is_lost` says so. An error while drawing would stop the canvas instead.
 
+<a id="layout"></a>**Layouts.** `Painter:layout` takes tables with boxes in each other, as brim does for its plugins, and [Clay](https://github.com/nicbarker/clay) finds their places. In a canvas everything is drawn anew for each frame, which is what Clay is made for; forms keep [their own layout](#windows-and-forms). Scripts never see Clay: `src/ui/arrange.c` hides it, `src/modules/painter_layout.c` reads the tables and draws, and `src/ui/canvas_boxes.c` knows where the mouse is.
+
+- **Clay computes in double precision here.** In single precision the loop that shares out room does not end with some very different sizes, because what is left gets lost by rounding. A test with random boxes hung there. `build-support/clay/clay_double.h` compiles the unchanged source that way.
+- **It recognizes texts by a hash of 32 bits.** When two of them have the same one, it takes the words of one for the other, and would read beside the shorter one. So all texts of a layout are copied into one block with room behind it. What is left is one text in billions that breaks at the wrong place.
+- **What scrolls is a layout of its own**, so that it can be as high as it needs. How far it is scrolled belongs to the canvas, which finds a box again by its `id` or its place in the tables.
+- **A click belongs to what the user sees**: while a frame is recorded, the boxes and functions of the one before are still valid. They are released when the next one is shown, or later, if their function still waits to run.
+- **Limits**: 2,000 boxes and 8,000 lines in a layout. A mistake names the box, `box[2][1].width must be ...`, and the frame is not shown.
+- **Not possible yet**: the keyboard and screen readers in boxes, text input, dragging the bar that shows how far a box is scrolled, and scrolling in a layout that is rotated.
+
 **Shaders** of apps are compiled before, with `dxc.exe`, and need the capability `gpu.shaders`. `lunette doc shader` writes the file that they include; it holds the code for the smooth edges, which our own shaders use too. We check the container, Direct3D its signature: of 300 files with random changes it took none. A shader that never ends cannot be stopped by us. Windows resets the graphics card after two seconds.
 
 **Keyboard and mouse** come from our own window procedure, not from SDL, which believes that a child window never has the focus. Keys are named by their place on a keyboard of the USA. When a canvas loses the keyboard, it lets go of all keys, buttons and the mouse, with an event for each. While it has the mouse for itself, Escape gives it back, so an app cannot keep it.
@@ -313,6 +322,7 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 | Four widgets, drawn once a second: private memory, CPU | 12 MB, 1% of one core | 8 MB, 0.7% (in a container 10 MB for both processes, 0.3%) |
 | Handling a call from Lua, without the work itself | 0.1 µs | 0.06 to 0.08 µs |
 | CPU for a frame with 1,000 shapes, from Lua to the GPU | 2 ms | 1.0 ms, 1.4 ms for 1 of 100 frames (`zig build bench`) |
+| The same for a layout with 501 boxes, of which 250 are texts | 4 ms | 2.3 ms, 3.2 ms for 1 of 100 frames |
 | Frames of `examples/comets` that are late | 1% | 0 of 1,162 |
 
 ## Choices
@@ -320,6 +330,7 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 - **Lua 5.5**: `lua_pushexternalstring`. brim and termica use 5.4.7, which does not have it.
 - **`zig build`**: the recipe for SDL exists there. Zig has no AddressSanitizer for Windows, so those tests use LLVM Clang, as in brim.
 - **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input. Its 2D renderers, OpenGL, Vulkan, cameras and the files for other systems are left out: it compiles in 1 minute instead of 6. The linker drops what is not used, so it costs nothing in a program without it.
+- **Clay** for `Painter:layout`: one file without dependencies, which brim uses as well. Its way of sharing out room, with limits and texts that break, would be a lot to write again. See [Layouts](#layout) for what we do not leave to it.
 - **WinHTTP**, Media Foundation and the Windows Runtime: they come with Windows, and are updated with it.
 - **tomlc17** for `app.toml`: termica uses it already, and it reports lines, limits its depth and checks UTF-8.
 

@@ -83,7 +83,8 @@ enum CallStatus : int {
 typedef struct {
     const char *name;              // "open", or "Sound:play" for a method
     CallStatus (*run)(Call *call); // nullptr: `bind` provides it
-    // "path: string, speed?: number". Types: boolean, integer, number, string, function, any, and the module's own.
+    // "path: string, speed?: number". Types: boolean, integer, number, string, function, any, and the module's own, or
+    // "number|string", whose value is a VALUE_NUMBER or a VALUE_TEXT.
     // "string[]" is a list, "string[][]" a list of lists, and "string{}" a table with texts as keys. "...: any" at the
     // end takes any others
     const char *parameters;
@@ -97,7 +98,9 @@ typedef struct {
 // A table with fixed fields. A field that is not in the description is an error, because it is a typing error
 typedef struct {
     const char *name;
-    const char *fields; // As the parameters of a function, but any of them can be optional
+    // As the parameters of a function, but any of them can be optional. "...: Box" at the end is for what the table
+    // has as a list, and always arrives as a VALUE_LIST
+    const char *fields;
     const char *help;
 } RecordType;
 
@@ -144,6 +147,8 @@ typedef struct {
     const ObjectType *type;   // For VALUE_OBJECT, also as an item
     const Record     *record; // For VALUE_RECORD, also as an item
     bool              optional;
+    bool              takes_text; // A VALUE_NUMBER that can be a text as well
+    bool              is_rest;    // Of a record: the list "..."
 } Parameter;
 
 struct Record {
@@ -177,6 +182,8 @@ typedef struct {
 
 // "integer", or "string[]". The text is in `buffer` or a constant
 const char *parameter_type_name(const Parameter *parameter, char buffer[static 64]);
+// Whether a value of this kind is what the description says. A number can arrive as an integer
+bool parameter_matches(const Parameter *parameter, ValueKind kind);
 // Of one item of a list or map
 Parameter parameter_item(const Parameter *parameter);
 

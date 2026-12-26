@@ -54,11 +54,12 @@ Ideas: programs without a console window, an icon for each app, sorting tables, 
 - [x] Keyboard, mouse with relative movement, gamepads
 - [x] Shaders compiled ahead of time, behind a capability
 - [x] `examples/comets`, a game, and `examples/water`, a shader
+- [x] `Painter:layout`: boxes that arrange themselves, with Clay, and `examples/merchant` and `board`
 - [ ] Try it with a real gamepad, and with graphics of AMD or Intel
 
 Done when a small game keeps its frame rate, and an app without a canvas never loads a GPU driver. Both are measured: see the targets in DESIGN.md.
 
-Ideas: pictures of a canvas for tests of apps, drawing into a picture, sprites in one call for tens of thousands of them.
+Ideas: pictures of a canvas for tests of apps, drawing into a picture, sprites in one call for tens of thousands of them, boxes of a layout for the keyboard and screen readers.
 
 ## 5 Audio and devices
 

@@ -410,6 +410,41 @@ local Shader = {}
 ---Closes it. Closing it again does nothing.
 function Shader:close() end
 
+---Its other boxes are below each other, or with `row` beside each other. `width` and `height` are a number, `"grow"` for what the others leave, or `"fit"` for as much as is needed, which is the usual. The outermost box and what scrolls grow. `padding` is around what is in it, `gap` between the boxes. `align` is `left`, `center` or `right`, `valign` is `top`, `middle` or `bottom`. With `scroll`, the wheel of the mouse moves what is higher than the box. `hover` is the background while the mouse is there. `border` is the color of its edge, which is `line` thick. A `text` breaks where the box ends. `size`, `bold` and `color` are of texts, also of those in its other boxes. A `picture` fills the box, whose size is that of the picture if nothing else is said. `on_click` runs after the left button was pressed and let go over it. A box needs an `id` if others can come before it, so that it stays scrolled, and to find it in what `layout` gives.
+---@class Box
+---@field id? string
+---@field row? boolean
+---@field width? number|string
+---@field height? number|string
+---@field min_width? number
+---@field max_width? number
+---@field min_height? number
+---@field max_height? number
+---@field padding? number
+---@field gap? number
+---@field align? string
+---@field valign? string
+---@field scroll? boolean
+---@field background? string
+---@field hover? string
+---@field radius? number
+---@field border? string
+---@field line? number
+---@field text? string
+---@field size? number
+---@field bold? boolean
+---@field color? string
+---@field picture? Picture
+---@field on_click? function
+---@field [integer] Box
+
+---Where a box is.
+---@class Place
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+
 ---`from` is the part of the picture that is drawn: x, y, width and height, in its pixels. Its colors are multiplied with `color`.
 ---@class PictureOptions
 ---@field from? number[]
@@ -557,6 +592,15 @@ function Painter:picture(picture, x, y, width, height, options) end
 ---@param color string
 ---@param options? TextOptions
 function Painter:text(text, x, y, color, options) end
+
+---Arranges and draws boxes that contain others, texts and pictures, in this part of the canvas, or in all of it. Gives the places of those with an `id`, to draw something there. At most 2,000 boxes.
+---@param box Box
+---@param x? number
+---@param y? number
+---@param width? number
+---@param height? number
+---@return table<string, Place>
+function Painter:layout(box, x, y, width, height) end
 
 ---Gives the width and the height that a text needs.
 ---@param text string

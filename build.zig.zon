@@ -16,6 +16,10 @@
             .url = "https://codeload.github.com/libsdl-org/SDL/tar.gz/f00dc919ca35b9756316e86c4777392de442f9b2",
             .hash = "N-V-__8AAAMH-QKXb9Ww2J0Gw8Cj2IR7xeUhBXp2kryRRL5n",
         },
+        .clay = .{
+            .url = "https://codeload.github.com/nicbarker/clay/tar.gz/refs/tags/v0.14",
+            .hash = "N-V-__8AALPgZwA7tLqRlkCCL7OrkEhj4xZ3y_0FxgR42t0W",
+        },
     },
     .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "spikes", "tests", "docs", "examples", "LICENSE" },
 }

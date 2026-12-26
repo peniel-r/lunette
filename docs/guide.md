@@ -318,6 +318,50 @@ ui.window({ title = "Picture" }, {
 })
 ```
 
+### Boxes in a canvas
+
+`g:layout` finds the places of boxes, texts and pictures by itself, for menus of games and lists that look as you like. A box is a table: its fields say how it looks, and its list holds the boxes in it.
+
+```lua
+local goods, chosen, canvas = { "Bread", "Lantern", "Old map" }, 1, nil
+local function row(i, name)
+    return {
+        id = name, width = "grow", padding = 8, radius = 6,
+        background = i == chosen and "#3a3350" or nil, hover = "#443b5e",
+        on_click = function()
+            chosen = i
+            canvas:redraw()
+        end,
+        { text = name },
+    }
+end
+canvas = ui.canvas {
+    label = "A shop", width = 480, height = 270, grow = true, animated = false, background = "#1c1826",
+    on_frame = function(g)
+        local list = { width = 160, scroll = true, gap = 4 }
+        for i, name in ipairs(goods) do list[i] = row(i, name) end
+        local places = g:layout {
+            row = true, padding = 16, gap = 16, color = "#eee8ff",
+            list,
+            { id = "details", width = "grow", height = "grow", padding = 16, border = "#443b5e", radius = 6,
+                { text = goods[chosen], size = 24, bold = true } },
+        }
+        local place = places.details
+        g:circle(place.x + place.width - 30, place.y + 30, 10, "#fbf236")
+    end,
+}
+ui.window({ title = "Shop", padding = 0 }, { canvas })
+```
+
+- **Sizes.** `width` and `height` are a number, `"grow"` for what the others leave, or `"fit"` for as much as is needed, which is the usual. The outermost box and those that scroll grow. `min_width`, `max_width`, `min_height` and `max_height` limit both.
+- **Order.** Boxes are below each other, or with `row = true` beside each other. `padding` is around them, `gap` between them. `align` (`left`, `center`, `right`) and `valign` (`top`, `middle`, `bottom`) say where they lie if there is room left.
+- **Each frame is new.** Nothing has to be updated: the next frame shows what the tables say then. A box that repeats is a function that returns it, as `row` here.
+- **The mouse.** `hover` is another background, `scroll = true` lets the wheel move what is higher than the box, and `on_click` runs after a click. All three work with `animated = false`, too. Such a click does not come to `on_button` of the canvas.
+- **`id`.** A box that is scrolled is found in the next frame by its place in the tables, or by its `id` if others can come before it. `layout` gives the places of all boxes with an `id`, to draw something there, or to find what was dragged where: see [board](../examples/board).
+- **Parts.** `g:layout(box, x, y, width, height)` uses a part of the canvas, and there can be several in a frame.
+
+A canvas has no text input, and its boxes cannot be reached with the keyboard or read by a screen reader. Forms do all of that: use the controls of `ui` wherever they are enough, also around a canvas.
+
 ## Sound
 
 `audio.load` reads a file, `audio.sound` takes samples from a buffer. `play` needs the capability `audio.play`, and gives a `Voice` to change what is heard.
@@ -392,6 +436,7 @@ print(pcall(branch, "C:/"))
 | A file, an answer of a server, the output of a program | 64 MB |
 | A line from a pipe or port | 4 MB |
 | An editor | 100,000 characters |
+| A `layout` of a canvas | 2,000 boxes and 8,000 lines of text |
 | All Lua files of an app | 16 MB |
 
 A turn that is stopped cannot catch that with `pcall`, or an endless loop would go on forever.
@@ -435,6 +480,8 @@ An app cannot tell the difference, except that `data` is another folder and that
 | [focus](../examples/focus) | A small window above all others, a task that is stopped, notifications |
 | [widgets](../examples/widgets) | Windows on the desktop, menus, one file for each part |
 | [pixels](../examples/pixels) | Drawing with the mouse, buffers and pictures, writing a PNG file |
+| [merchant](../examples/merchant) | `layout`: a menu as in a game, with pictures, bars, a list that scrolls, and buttons |
+| [board](../examples/board) | `layout` again: cards that are dragged with the mouse, next to an input of a form |
 | [beats](../examples/beats) | Sound that a script mixes, in time with what is drawn |
 | [synth](../examples/synth) | Sounds from samples, recording |
 | [comets](../examples/comets) | A game, gamepads |
