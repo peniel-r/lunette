@@ -252,6 +252,48 @@ The height of a line is a little more than `size`, which is 16 if nothing else i
 - `align?: string`
 - `width?: number`
 
+## hid
+
+Talks to HID devices, such as controllers, buttons, displays and sensors.
+
+`hid.open` in app.toml is a list of ids of devices, such as `046d:c52b`, or `true` for all.
+
+### `hid.devices()` → `HidDevice[]`, or `nil` and an error
+
+Lists the HID devices of this PC. One that does several things appears several times with the same id. Waits.
+
+### `hid.open(id: string, usage_page?: integer, usage?: integer)` → `Hid`, or `nil` and an error
+
+Opens a device by its id, such as `046d:c52b`. `hid.open` in app.toml has to list it. The other two choose one of several with the same id. Windows keeps keyboards and mice for itself. Waits.
+
+### `Hid:read(timeout?: number)` → `string`, or `nil` and an error
+
+Waits for a report. Its first byte is its number, or 0 if the device has only one kind. Waits.
+
+### `Hid:write(report: string, timeout?: number)` → `true`, or `nil` and an error
+
+Sends a report, which begins with its number. Bytes that are missing at the end are 0. Waits.
+
+### `Hid:feature(number?: integer)` → `string`, or `nil` and an error
+
+Reads a feature report, which many devices have for their settings. Waits.
+
+### `Hid:set_feature(report: string)` → `true`, or `nil` and an error
+
+Writes a feature report, which begins with its number. Waits.
+
+### HidDevice
+
+`id` is made of the numbers of maker and product. `usage_page` and `usage` say what it is for, by the tables of usb.org. The sizes are those of its longest reports, with the byte for their number.
+
+- `id: string`
+- `name: string`
+- `usage_page: integer`
+- `usage: integer`
+- `input_size: integer`
+- `output_size: integer`
+- `feature_size: integer`
+
 ## json
 
 The text format of web services and of many programs.
@@ -426,6 +468,68 @@ A program that is running.
 - `id: integer`
 - `name: string`
 - `parent: integer`
+
+## serial
+
+Talks to devices at serial ports, also those that come with USB or Bluetooth.
+
+`serial.open` in app.toml is a list of names of ports, such as `COM3`, or `true` for all.
+
+### `serial.ports()` → `SerialPort[]`
+
+Lists the serial ports of this PC. Waits.
+
+### `serial.open(name: string, options?: SerialOptions)` → `Serial`, or `nil` and an error
+
+Opens a port such as `COM3`. `serial.open` in app.toml has to list it. Only one program can have it at a time. Waits.
+
+### `Serial:write(text: string, timeout?: number)` → `true`, or `nil` and an error
+
+Sends bytes as they are, and waits until they are sent. Waits.
+
+### `Serial:read(count?: integer, timeout?: number)` → `string`, or `nil` and an error
+
+Waits until something arrives and gives what is there, at most `count` bytes. When the device was pulled out, the error has the code `closed`. Waits.
+
+### `Serial:read_line(timeout?: number)` → `string`, or `nil` and an error
+
+Waits for a whole line and gives it without its line break. After `timeout` nothing is lost: the next call goes on. Waits.
+
+### `Serial:set_line(line: string, on: boolean)` → `true`, or `nil` and an error
+
+Switches `dtr`, `rts` or `break`. Many boards start again when `dtr` changes.
+
+### `Serial:signals()` → `SerialSignals`, or `nil` and an error
+
+Says what the device does with its lines.
+
+### SerialPort
+
+`description` is what Windows calls it, such as `USB Serial Port (COM3)`, or empty.
+
+- `name: string`
+- `description: string`
+
+### SerialOptions
+
+Without them: 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control. `parity` is `none`, `odd`, `even`, `mark` or `space`. `flow` is `none`, `xonxoff`, `rtscts` or `dsrdtr`. `dtr` and `rts` say whether these lines are on at first.
+
+- `baud?: integer`
+- `data_bits?: integer`
+- `parity?: string`
+- `stop_bits?: number`
+- `flow?: string`
+- `dtr?: boolean`
+- `rts?: boolean`
+
+### SerialSignals
+
+The lines of the device.
+
+- `cts: boolean`
+- `dsr: boolean`
+- `ring: boolean`
+- `carrier: boolean`
 
 ## system
 

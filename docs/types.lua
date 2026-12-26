@@ -379,6 +379,69 @@ function Painter:text(text, x, y, color, options) end
 ---@return number[]
 function Painter:text_size(text, options) end
 
+---Talks to HID devices, such as controllers, buttons, displays and sensors.
+hid = {}
+
+---@class Hid
+local Hid = {}
+
+---Closes it. Closing it again does nothing.
+function Hid:close() end
+
+---`id` is made of the numbers of maker and product. `usage_page` and `usage` say what it is for, by the tables of usb.org. The sizes are those of its longest reports, with the byte for their number.
+---@class HidDevice
+---@field id string
+---@field name string
+---@field usage_page integer
+---@field usage integer
+---@field input_size integer
+---@field output_size integer
+---@field feature_size integer
+
+---Lists the HID devices of this PC. One that does several things appears several times with the same id.
+---@async
+---@return HidDevice[]?
+---@return Error? error
+function hid.devices() end
+
+---Opens a device by its id, such as `046d:c52b`. `hid.open` in app.toml has to list it. The other two choose one of several with the same id. Windows keeps keyboards and mice for itself.
+---@async
+---@param id string
+---@param usage_page? integer
+---@param usage? integer
+---@return Hid?
+---@return Error? error
+function hid.open(id, usage_page, usage) end
+
+---Waits for a report. Its first byte is its number, or 0 if the device has only one kind.
+---@async
+---@param timeout? number
+---@return string?
+---@return Error? error
+function Hid:read(timeout) end
+
+---Sends a report, which begins with its number. Bytes that are missing at the end are 0.
+---@async
+---@param report string
+---@param timeout? number
+---@return true?
+---@return Error? error
+function Hid:write(report, timeout) end
+
+---Reads a feature report, which many devices have for their settings.
+---@async
+---@param number? integer
+---@return string?
+---@return Error? error
+function Hid:feature(number) end
+
+---Writes a feature report, which begins with its number.
+---@async
+---@param report string
+---@return true?
+---@return Error? error
+function Hid:set_feature(report) end
+
 ---The text format of web services and of many programs.
 json = {}
 
@@ -602,6 +665,85 @@ function process.list() end
 ---@return true?
 ---@return Error? error
 function process.stop(id) end
+
+---Talks to devices at serial ports, also those that come with USB or Bluetooth.
+serial = {}
+
+---@class Serial
+local Serial = {}
+
+---Closes it. Closing it again does nothing.
+function Serial:close() end
+
+---`description` is what Windows calls it, such as `USB Serial Port (COM3)`, or empty.
+---@class SerialPort
+---@field name string
+---@field description string
+
+---Without them: 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control. `parity` is `none`, `odd`, `even`, `mark` or `space`. `flow` is `none`, `xonxoff`, `rtscts` or `dsrdtr`. `dtr` and `rts` say whether these lines are on at first.
+---@class SerialOptions
+---@field baud? integer
+---@field data_bits? integer
+---@field parity? string
+---@field stop_bits? number
+---@field flow? string
+---@field dtr? boolean
+---@field rts? boolean
+
+---The lines of the device.
+---@class SerialSignals
+---@field cts boolean
+---@field dsr boolean
+---@field ring boolean
+---@field carrier boolean
+
+---Lists the serial ports of this PC.
+---@async
+---@return SerialPort[]
+function serial.ports() end
+
+---Opens a port such as `COM3`. `serial.open` in app.toml has to list it. Only one program can have it at a time.
+---@async
+---@param name string
+---@param options? SerialOptions
+---@return Serial?
+---@return Error? error
+function serial.open(name, options) end
+
+---Sends bytes as they are, and waits until they are sent.
+---@async
+---@param text string
+---@param timeout? number
+---@return true?
+---@return Error? error
+function Serial:write(text, timeout) end
+
+---Waits until something arrives and gives what is there, at most `count` bytes. When the device was pulled out, the error has the code `closed`.
+---@async
+---@param count? integer
+---@param timeout? number
+---@return string?
+---@return Error? error
+function Serial:read(count, timeout) end
+
+---Waits for a whole line and gives it without its line break. After `timeout` nothing is lost: the next call goes on.
+---@async
+---@param timeout? number
+---@return string?
+---@return Error? error
+function Serial:read_line(timeout) end
+
+---Switches `dtr`, `rts` or `break`. Many boards start again when `dtr` changes.
+---@param line string
+---@param on boolean
+---@return true?
+---@return Error? error
+function Serial:set_line(line, on) end
+
+---Says what the device does with its lines.
+---@return SerialSignals?
+---@return Error? error
+function Serial:signals() end
 
 ---The PC and how it is set up.
 system = {}

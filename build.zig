@@ -57,11 +57,13 @@ const lunette_sources: []const []const u8 = &.{
     "src/ui/parts.c",
     "src/ui/window.c",
     "src/modules/buffer.c",
+    "src/modules/channel.c",
     "src/modules/clipboard.c",
     "src/modules/dialog.c",
     "src/modules/fs.c",
     "src/modules/gamepad.c",
     "src/modules/gpu.c",
+    "src/modules/hid.c",
     "src/modules/log.c",
     "src/modules/net.c",
     "src/modules/notification.c",
@@ -69,6 +71,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/modules/power.c",
     "src/modules/process.c",
     "src/modules/program.c",
+    "src/modules/serial.c",
     "src/modules/system.c",
     "src/modules/time.c",
     "src/modules/ui.c",
@@ -116,6 +119,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/ui/keys.h",
     "src/ui/edit.h",
     "src/ui/ui.h",
+    "src/modules/channel.h",
     "src/modules/dialog.h",
     "src/modules/buffer.h",
     "src/modules/fs.h",
@@ -130,8 +134,8 @@ const lunette_headers: []const []const u8 = &.{
 // The Windows Runtime, which has another name in the libraries of the Windows SDK
 const winrt_libraries: []const []const u8 = &.{ "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" };
 const lunette_libraries: []const []const u8 = &.{
-    "advapi32", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32",
-    "imm32",    "ole32", "oleaut32", "powrprof", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
+    "advapi32", "d2d1",  "d3d11",    "dcomp",    "dwmapi",  "dwrite",  "dxgi",   "dxguid", "gdi32", "hid",
+    "imm32",    "ole32", "oleaut32", "powrprof", "setupapi", "shell32", "shlwapi", "user32", "uuid",   "winhttp",
 };
 const render_source = "src/render/render.cpp";
 
@@ -204,7 +208,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, sdl_library);
-    for ([_][]const u8{ "accessible", "canvas", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "canvas", "device", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -335,7 +339,7 @@ const Asan = struct {
         for (self.objects) |object| link.addFileArg(object);
         link.addArtifactArg(self.sdl_library); // Without AddressSanitizer, which still checks what it gets from us
         for (lunette_libraries) |library| link.addArg(b.fmt("-l{s}", .{library}));
-        link.addArgs(&.{ "-lruntimeobject", "-lpsapi", "-lws2_32", "-lsetupapi", "-lversion", "-lwinmm", "-o" });
+        link.addArgs(&.{ "-lruntimeobject", "-lpsapi", "-lws2_32", "-lversion", "-lwinmm", "-o" });
         const exe = link.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
         const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));
         run.addFileArg(exe);
