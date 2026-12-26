@@ -168,6 +168,23 @@ Draws a line, 1 wide if nothing else is said.
 
 Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on.
 
+### `Painter:text(text: string, x: number, y: number, color: string, options?: TextOptions)`
+
+Writes a text below `y`. One that stays the same costs as little as a rectangle.
+
+### `Painter:text_size(text: string, options?: TextOptions)` → `number[]`
+
+Gives the width and the height that a text needs.
+
+### TextOptions
+
+The height of a line is a little more than `size`, which is 16 if nothing else is said. `align` is `left`, `center` or `right`: which part of the text comes to `x`. `width` breaks lines that are longer.
+
+- `size?: number`
+- `bold?: boolean`
+- `align?: string`
+- `width?: number`
+
 ## json
 
 The text format of web services and of many programs.

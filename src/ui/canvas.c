@@ -155,6 +155,7 @@ static double seconds_since_last(CanvasView *view) {
 static void begin_frame(CanvasView *view) {
     App *app        = view->control->ui->app;
     view->is_wanted = false;
+    glyphs_begin(gpu_glyphs(view->control->ui->gpu));
     draw_begin(view->draw, (float)view->width_px / view->scale, (float)view->height_px / view->scale, view->scale,
                view->has_background ? view->background : view->control->ui->style.background);
     if (view->on_frame == 0) {

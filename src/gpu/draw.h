@@ -6,12 +6,9 @@
 #ifndef LUNETTE_DRAW_H
 #define LUNETTE_DRAW_H
 
-#include <stddef.h>
-#include <stdint.h>
-
+#include "gpu/picture.h"
 #include "kernel/handle.h"
 
-typedef struct App  App;
 typedef struct Draw Draw;
 
 // What scripts draw with: a Draw for the time of one frame. Its functions are in modules/gpu.c
@@ -36,6 +33,7 @@ typedef struct {
 
 typedef struct {
     PixelBox clip;
+    Picture *picture;      // Held until the frame after the next. nullptr for shapes
     uint32_t first, count; // Indices
 } Batch;
 
@@ -68,6 +66,10 @@ bool draw_clip(Draw *draw, const double box[static 4], const char **reason);
 bool draw_rect(Draw *draw, const double box[static 4], double radius, double line, uint32_t color, const char **reason);
 bool draw_circle(Draw *draw, double x, double y, double radius, double line, uint32_t color, const char **reason);
 bool draw_line(Draw *draw, const double ends[static 4], double width, uint32_t color, const char **reason);
+// How many pixels a unit has here, in the larger direction
+float draw_scale_of(const Draw *draw);
+// One that was found for draw_scale_of. A color of its own stays
+bool draw_text(Draw *draw, const Glyph *glyph, double x, double y, uint32_t color, const char **reason);
 // x and y of each point. At most POLYGON_MAX
 bool draw_polygon(Draw *draw, const double *points, size_t count, uint32_t color, const char **reason);
 

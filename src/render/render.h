@@ -51,6 +51,23 @@ size_t layout_nearest(const Layout *layout, float x, float y);
 // The boxes behind this text, one for each line or direction of writing. Returns how many there are, at most `max`
 size_t layout_selection(const Layout *layout, size_t from, size_t to, Box *boxes, size_t max);
 
+typedef enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT } TextAlign;
+
+typedef struct {
+    float     size;
+    float     width; // Breaks lines that are longer. 0: none are
+    TextAlign align; // Of its lines to each other
+    bool      is_bold;
+} TextStyle;
+
+// Text in any size, for layout_paint
+Layout *layout_create_styled(Renderer *renderer, const TextStyle *style, const wchar_t *text, size_t length);
+Box     layout_ink(const Layout *layout); // What it covers. Letters can reach out of the layout
+// Paints it into pixels: red, green, blue and alpha, which is already in the colors. Its left top corner comes to
+// (x, y), in pixels. False when the device is lost
+bool layout_paint(Renderer *renderer, const Layout *layout, float scale, float x, float y, uint32_t color,
+                  uint32_t width_px, uint32_t height_px, uint8_t *pixels);
+
 // The window needs WS_EX_NOREDIRECTIONBITMAP. over_children: what is drawn covers child windows, such as a canvas
 Surface *surface_create(Renderer *renderer, HWND window, uint32_t width_px, uint32_t height_px, float dpi,
                         bool over_children);

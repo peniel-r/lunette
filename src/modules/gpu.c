@@ -2,6 +2,9 @@
 #include "base/color.h"
 #include "gpu/draw.h"
 #include "modules/modules.h"
+#include "ui/ui.h"
+#include "gpu/gpu.h"
+#include "base/wide.h"
 
 #include <math.h>
 
@@ -137,6 +140,91 @@ static CallStatus painter_polygon(Call *call) {
     return done(call, ok, reason);
 }
 
+// ---- Text
+
+static bool read_style(const Value *options, TextStyle *style, const char **reason) {
+    static const char *const ALIGNS[] = { [ALIGN_LEFT] = "left", [ALIGN_CENTER] = "center", [ALIGN_RIGHT] = "right" };
+    enum { SIZE, BOLD, ALIGN, WIDTH };
+    *style = (TextStyle){ .size = 16 };
+    if (options->kind != VALUE_RECORD) {
+        return true;
+    }
+    const Value *fields = options->list.items;
+    double       size = number_or(&fields[SIZE], 16), width = number_or(&fields[WIDTH], 0);
+    if (!(size >= 1 && size <= 1000)) {
+        *reason = "the size of a text must be between 1 and 1,000";
+        return false;
+    }
+    if (!(width >= 0 && width <= 1e6)) {
+        *reason = "the width of a text must be between 0 and 1,000,000";
+        return false;
+    }
+    *style = (TextStyle){ .size    = (float)size,
+                          .width   = (float)width,
+                          .is_bold = fields[BOLD].kind == VALUE_BOOLEAN && fields[BOLD].boolean };
+    if (fields[ALIGN].kind == VALUE_TEXT) {
+        int align = 0;
+        while (align <= ALIGN_RIGHT && !text_equals(fields[ALIGN].text, ALIGNS[align])) {
+            align++;
+        }
+        if (align > ALIGN_RIGHT) {
+            *reason = "align must be 'left', 'center' or 'right'";
+            return false;
+        }
+        style->align = (TextAlign)align;
+    }
+    return true;
+}
+
+static CallStatus painter_text(Call *call) {
+    const Value *arguments = call->arguments;
+    Ui          *ui        = ui_of(call->app);
+    Draw        *draw      = self(call);
+    const char  *reason    = COLOR_REASON;
+    TextStyle    style;
+    Glyph        glyph;
+    uint32_t     color;
+    if (!color_read(arguments[4].text, &color) || !read_style(&arguments[5], &style, &reason)) {
+        return call_misuse(call, "%s", reason);
+    }
+    float scale = draw_scale_of(draw);
+    if (ui->gpu == nullptr || !(scale > 1e-6f)) { // Lost during this frame, or too small to see
+        return CALL_OK;
+    }
+    return done(call,
+                glyphs_find(gpu_glyphs(ui->gpu), ui->renderer, &call->app->call, arguments[1].text, &style, scale,
+                            color, &glyph, &reason) &&
+                    draw_text(draw, &glyph, arguments[2].number, arguments[3].number, color, &reason),
+                reason);
+}
+
+static CallStatus painter_text_size(Call *call) {
+    const char *reason = nullptr;
+    TextStyle   style;
+    if (!read_style(&call->arguments[2], &style, &reason)) {
+        return call_misuse(call, "%s", reason);
+    }
+    size_t   mark   = call->app->call.used;
+    WideText wide   = wide_from_any(&call->app->call, call->arguments[1].text);
+    Layout  *layout = wide.data != nullptr
+                          ? layout_create_styled(ui_of(call->app)->renderer, &style, wide.data, wide.length)
+                          : nullptr;
+    double   size[] = { (double)layout_width(layout), (double)layout_height(layout) };
+    arena_reset(&call->app->call, mark);
+    if (layout == nullptr) {
+        return call_misuse(call, "no memory for this text");
+    }
+    layout_destroy(layout);
+    return return_numbers(call, size, 2);
+}
+
+static const RecordType RECORDS[] = {
+    { "TextOptions", "size?: number, bold?: boolean, align?: string, width?: number",
+      "The height of a line is a little more than `size`, which is 16 if nothing else is said. `align` is `left`, "
+      "`center` or `right`: which part of the text comes to `x`. `width` breaks lines that are longer." },
+    {},
+};
+
 static const Function FUNCTIONS[] = {
     { "Painter:size", painter_size, "", "number[]", nullptr, "Gives the width and the height of the canvas." },
     { "Painter:push", painter_push, "", "", nullptr,
@@ -160,13 +248,18 @@ static const Function FUNCTIONS[] = {
       nullptr, "Draws a line, 1 wide if nothing else is said." },
     { "Painter:polygon", painter_polygon, "points: number[], color: string", "", nullptr,
       "Fills a polygon with 3 to 1,000 points: x and y of the first one, x and y of the second one, and so on." },
+    { "Painter:text", painter_text, "text: string, x: number, y: number, color: string, options?: TextOptions", "",
+      nullptr, "Writes a text below `y`. One that stays the same costs as little as a rectangle." },
+    { "Painter:text_size", painter_text_size, "text: string, options?: TextOptions", "number[]", nullptr,
+      "Gives the width and the height that a text needs." },
 };
 
 const Module GPU_MODULE = {
-    .name  = "gpu",
-    .help  = "What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, "
-             "colors like `\"#1e90ff\"`, or `\"#1e90ff80\"` to let half through.",
-    .types = TYPES,
+    .name    = "gpu",
+    .help    = "What the function `on_frame` of a canvas draws with, see `ui.canvas`. Sizes are in units of 1/96 inch, "
+               "colors like `\"#1e90ff\"`, or `\"#1e90ff80\"` to let half through.",
+    .types   = TYPES,
+    .records = RECORDS,
     .functions      = FUNCTIONS,
     .function_count = sizeof(FUNCTIONS) / sizeof(FUNCTIONS[0]),
 };

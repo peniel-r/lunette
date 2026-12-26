@@ -6,14 +6,17 @@
 
 #include "base/error.h"
 #include "gpu/draw.h"
+#include "gpu/glyphs.h"
+#include "gpu/picture.h"
 
 #include <windows.h>
 
-typedef struct Gpu       Gpu;
 typedef struct GpuWindow GpuWindow;
 
 [[nodiscard]] Gpu *gpu_create(Error *error);
-void               gpu_destroy(Gpu *gpu); // Its windows first. nullptr is fine
+void               gpu_destroy(Gpu *gpu); // Its windows first. Its pictures are lost. nullptr is fine
+
+Glyphs *gpu_glyphs(const Gpu *gpu);
 
 // Shows frames in a child window, which must exist until gpu_window_destroy
 [[nodiscard]] GpuWindow *gpu_window_create(Gpu *gpu, App *app, HWND child, Error *error);

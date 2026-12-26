@@ -27,6 +27,19 @@ wchar_t *wide_from(Arena *arena, Text text, Error *error) {
     return wide;
 }
 
+WideText wide_from_any(Arena *arena, Text text) {
+    int      bytes  = text.length < INT_MAX ? (int)text.length : 0;
+    int      length = bytes > 0 ? MultiByteToWideChar(CP_UTF8, 0, text.data, bytes, nullptr, 0) : 0;
+    wchar_t *wide   = arena_push(arena, ((size_t)length + 1) * sizeof(wchar_t), alignof(wchar_t));
+    if (wide == nullptr) {
+        return (WideText){};
+    }
+    if (length > 0) {
+        MultiByteToWideChar(CP_UTF8, 0, text.data, bytes, wide, length);
+    }
+    return (WideText){ wide, (size_t)length };
+}
+
 Text wide_to_text(Arena *arena, const wchar_t *text, size_t length) {
     int bytes = 0;
     if (length > 0 && length <= INT_MAX) {

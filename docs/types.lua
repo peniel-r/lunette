@@ -181,6 +181,13 @@ local Painter = {}
 ---Closes it. Closing it again does nothing.
 function Painter:close() end
 
+---The height of a line is a little more than `size`, which is 16 if nothing else is said. `align` is `left`, `center` or `right`: which part of the text comes to `x`. `width` breaks lines that are longer.
+---@class TextOptions
+---@field size? number
+---@field bold? boolean
+---@field align? string
+---@field width? number
+
 ---Gives the width and the height of the canvas.
 ---@return number[]
 function Painter:size() end
@@ -247,6 +254,20 @@ function Painter:line(x1, y1, x2, y2, color, width) end
 ---@param points number[]
 ---@param color string
 function Painter:polygon(points, color) end
+
+---Writes a text below `y`. One that stays the same costs as little as a rectangle.
+---@param text string
+---@param x number
+---@param y number
+---@param color string
+---@param options? TextOptions
+function Painter:text(text, x, y, color, options) end
+
+---Gives the width and the height that a text needs.
+---@param text string
+---@param options? TextOptions
+---@return number[]
+function Painter:text_size(text, options) end
 
 ---The text format of web services and of many programs.
 json = {}

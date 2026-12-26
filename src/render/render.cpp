@@ -56,6 +56,7 @@ struct Renderer {
     Com<ID2D1Device>          device;
     Com<ID2D1DeviceContext>   context;
     Com<ID2D1SolidColorBrush> brush;
+    Com<ID2D1Bitmap1>         sheet, sheet_copy; // Where layout_paint paints, and from where the CPU can read it
     Com<IDCompositionDevice>  composition;
     Com<IDWriteFactory>       write;
     Com<IDWriteTextFormat>    formats[FONT_COUNT];
@@ -168,6 +169,40 @@ Layout *layout_create(Renderer *renderer, Font font, const wchar_t *text, size_t
     return layout;
 }
 
+static bool init(Layout *layout, Renderer *r, const TextStyle *style, const wchar_t *text, UINT32 length) {
+    constexpr float        ANY          = 1e6f;
+    wchar_t                family[100]  = {};
+    bool                   is_wrapped   = style->width > 0;
+    DWRITE_TEXT_METRICS    metrics      = {};
+    DWRITE_TEXT_ALIGNMENT  alignments[] = { DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_CENTER,
+                                            DWRITE_TEXT_ALIGNMENT_TRAILING };
+    Com<IDWriteTextFormat> format;
+    if (FAILED(r->formats[FONT_BODY]->GetFontFamilyName(family, 100)) ||
+        FAILED(r->write->CreateTextFormat(
+            family, nullptr, style->is_bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style->size, L"", format.out())) ||
+        FAILED(r->write->CreateTextLayout(text, length, format.ptr, is_wrapped ? style->width : ANY, ANY,
+                                          layout->text.out())) ||
+        FAILED(layout->text->SetWordWrapping(is_wrapped ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
+        FAILED(layout->text->GetMetrics(&metrics)))
+        return false;
+    layout->width  = metrics.widthIncludingTrailingWhitespace;
+    layout->height = metrics.height;
+    // A smaller box, because places in a very large one are not exact
+    return (is_wrapped || SUCCEEDED(layout->text->SetMaxWidth(layout->width))) &&
+           SUCCEEDED(layout->text->SetMaxHeight(layout->height)) &&
+           SUCCEEDED(layout->text->SetTextAlignment(alignments[style->align]));
+}
+
+Layout *layout_create_styled(Renderer *renderer, const TextStyle *style, const wchar_t *text, size_t length) {
+    Layout *layout = renderer != nullptr ? create<Layout>() : nullptr;
+    if (layout != nullptr && !init(layout, renderer, style, text, static_cast<UINT32>(length))) {
+        destroy(layout);
+        return nullptr;
+    }
+    return layout;
+}
+
 void layout_destroy(Layout *layout) {
     destroy(layout);
 }
@@ -178,6 +213,14 @@ float layout_width(const Layout *layout) {
 
 float layout_height(const Layout *layout) {
     return layout != nullptr ? layout->height : 0;
+}
+
+Box layout_ink(const Layout *layout) {
+    DWRITE_OVERHANG_METRICS over = {};
+    if (layout == nullptr || FAILED(layout->text->GetOverhangMetrics(&over)))
+        return {};
+    return { -over.left, -over.top, layout->text->GetMaxWidth() + over.right + over.left,
+             layout->text->GetMaxHeight() + over.bottom + over.top };
 }
 
 Box layout_caret(const Layout *layout, size_t index) {
@@ -344,4 +387,71 @@ bool surface_end(Surface *surface) {
     HRESULT drawn = surface->renderer->context->EndDraw();
     surface->renderer->context->SetTarget(nullptr);
     return SUCCEEDED(drawn) && SUCCEEDED(surface->swap_chain->Present(0, 0));
+}
+
+// ---- Pixels
+
+// Large ones are not kept
+static bool have_sheet(Renderer *r, uint32_t width_px, uint32_t height_px) {
+    constexpr uint32_t KEPT_WIDTH = 1024, KEPT_HEIGHT = 256;
+    if (r->sheet.ptr != nullptr && r->sheet_copy.ptr != nullptr) {
+        D2D1_SIZE_U size = r->sheet->GetPixelSize();
+        if (size.width >= width_px && size.height >= height_px)
+            return true;
+    }
+    D2D1_BITMAP_PROPERTIES1 bitmap = {};
+    D2D1_SIZE_U             size   = { width_px > KEPT_WIDTH ? width_px : KEPT_WIDTH,
+                                       height_px > KEPT_HEIGHT ? height_px : KEPT_HEIGHT };
+    bitmap.pixelFormat             = { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED };
+    bitmap.dpiX = bitmap.dpiY = 96;
+    bitmap.bitmapOptions      = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    if (FAILED(r->context->CreateBitmap(size, nullptr, 0, &bitmap, r->sheet.out())))
+        return false;
+    bitmap.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    return SUCCEEDED(r->context->CreateBitmap(size, nullptr, 0, &bitmap, r->sheet_copy.out()));
+}
+
+static bool copy_pixels(Renderer *r, uint32_t width_px, uint32_t height_px, uint8_t *pixels) {
+    D2D1_RECT_U      part   = { 0, 0, width_px, height_px };
+    D2D1_MAPPED_RECT mapped = {};
+    if (FAILED(r->sheet_copy->CopyFromBitmap(nullptr, r->sheet.ptr, &part)) ||
+        FAILED(r->sheet_copy->Map(D2D1_MAP_OPTIONS_READ, &mapped)))
+        return false;
+    for (uint32_t y = 0; y < height_px; y++) {
+        const uint8_t *from = mapped.bits + static_cast<size_t>(y) * mapped.pitch;
+        for (uint32_t x = 0; x < width_px; x++, from += 4, pixels += 4) {
+            pixels[0] = from[2];
+            pixels[1] = from[1];
+            pixels[2] = from[0];
+            pixels[3] = from[3];
+        }
+    }
+    return SUCCEEDED(r->sheet_copy->Unmap());
+}
+
+bool layout_paint(Renderer *renderer, const Layout *layout, float scale, float x, float y, uint32_t color,
+                  uint32_t width_px, uint32_t height_px, uint8_t *pixels) {
+    Renderer *r = renderer;
+    if (r == nullptr || layout == nullptr || !have_sheet(r, width_px, height_px))
+        return false;
+    ID2D1DeviceContext *context = r->context.ptr;
+    context->SetTarget(r->sheet.ptr);
+    context->SetDpi(96, 96);
+    context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    context->BeginDraw();
+    context->PushAxisAlignedClip({ 0, 0, static_cast<float>(width_px), static_cast<float>(height_px) },
+                                 D2D1_ANTIALIAS_MODE_ALIASED);
+    context->Clear(color_from(0));
+    context->SetTransform({ { { scale, 0, 0, scale, x, y } } });
+    r->brush->SetColor(color_from(color));
+    context->DrawTextLayout({ 0, 0 }, layout->text.ptr, r->brush.ptr, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    context->SetTransform({ { { 1, 0, 0, 1, 0, 0 } } });
+    context->PopAxisAlignedClip();
+    bool ok = SUCCEEDED(context->EndDraw()) && copy_pixels(r, width_px, height_px, pixels);
+    context->SetTarget(nullptr);
+    if (!ok || width_px > 2048 || height_px > 1024) {
+        r->sheet.reset();
+        r->sheet_copy.reset();
+    }
+    return ok;
 }

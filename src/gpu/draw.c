@@ -67,6 +67,13 @@ static bool make_room(App *app, Items *items, size_t more, size_t size) {
     return true;
 }
 
+static void drop_batches(Items *batches) {
+    for (size_t i = 0; i < batches->count; i++) {
+        picture_release(((Batch *)batches->items)[i].picture);
+    }
+    batches->count = 0;
+}
+
 Draw *draw_create(App *app) {
     Draw *draw = app_allocate(app, sizeof(*draw));
     if (draw != nullptr) {
@@ -80,6 +87,7 @@ void draw_destroy(Draw *draw) {
         return;
     }
     for (int i = 0; i < 2; i++) {
+        drop_batches(&draw->records[i].batches);
         free_items(draw->app, &draw->records[i].vertices, sizeof(Vertex));
         free_items(draw->app, &draw->records[i].indices, sizeof(uint32_t));
         free_items(draw->app, &draw->records[i].batches, sizeof(Batch));
@@ -97,12 +105,13 @@ void draw_begin(Draw *draw, float width, float height, float scale, uint32_t bac
     draw->current          = 1 - draw->current;
     draw->depth            = 0;
     Record *record         = &draw->records[draw->current];
-    record->vertices.count = record->indices.count = record->batches.count = 0;
-    record->width                                                          = width;
-    record->height                                                         = height;
-    record->scale                                                          = scale;
-    record->background                                                     = background;
-    draw->states[0]                                                        = (State){
+    record->vertices.count = record->indices.count = 0;
+    drop_batches(&record->batches);
+    record->width      = width;
+    record->height     = height;
+    record->scale      = scale;
+    record->background = background;
+    draw->states[0]    = (State){
         .matrix = { .a = (double)scale, .d = (double)scale },
         .alpha  = 1,
         .clip   = { 0, 0, (int32_t)pixels_of(width, scale), (int32_t)pixels_of(height, scale) },
@@ -280,7 +289,7 @@ typedef struct {
 } Room;
 
 // The caller fills all of it
-static bool take_room(Draw *draw, size_t vertices, size_t indices, Room *room, const char **reason) {
+static bool take_room(Draw *draw, Picture *picture, size_t vertices, size_t indices, Room *room, const char **reason) {
     Record *record = &draw->records[draw->current];
     if (record->vertices.count + vertices > DRAW_VERTEX_MAX) {
         return refuse(reason, "there is too much in this frame");
@@ -292,8 +301,10 @@ static bool take_room(Draw *draw, size_t vertices, size_t indices, Room *room, c
     }
     const PixelBox *clip  = &state_of(draw)->clip;
     Batch          *batch = (Batch *)record->batches.items + record->batches.count;
-    if (record->batches.count == 0 || memcmp(&batch[-1].clip, clip, sizeof(*clip)) != 0) {
-        *batch = (Batch){ .clip = *clip, .first = (uint32_t)record->indices.count };
+    if (record->batches.count == 0 || batch[-1].picture != picture ||
+        memcmp(&batch[-1].clip, clip, sizeof(*clip)) != 0) {
+        *batch         = (Batch){ .clip = *clip, .first = (uint32_t)record->indices.count };
+        batch->picture = picture != nullptr ? picture_hold(picture) : nullptr;
         record->batches.count++;
     } else {
         batch--;
@@ -304,6 +315,14 @@ static bool take_room(Draw *draw, size_t vertices, size_t indices, Room *room, c
     record->vertices.count += vertices;
     record->indices.count += indices;
     return true;
+}
+
+// Two triangles of the corners left top, right top, left bottom, right bottom
+static void add_corners(const Room *room) {
+    static const uint8_t CORNERS[] = { 0, 1, 2, 2, 1, 3 };
+    for (int i = 0; i < 6; i++) {
+        room->indices[i] = room->base + CORNERS[i];
+    }
 }
 
 static bool is_clip_empty(const State *state) {
@@ -330,7 +349,7 @@ static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, uint32_t
         fabs(m->a * m->d - m->b * m->c) < 1e-9 * wide * high) {
         return true;
     }
-    if (!take_room(draw, 4, 6, &room, reason)) {
+    if (!take_room(draw, nullptr, 4, 6, &room, reason)) {
         return false;
     }
     double x = shape->half_width + 1 / wide, y = shape->half_height + 1 / high; // One more pixel for the smooth edge
@@ -348,10 +367,7 @@ static bool draw_shape(Draw *draw, const Matrix *m, const Shape *shape, uint32_t
         };
         set_color(&room.vertices[i], color, state->alpha);
     }
-    static const uint8_t CORNERS[] = { 0, 1, 2, 2, 1, 3 };
-    for (int i = 0; i < 6; i++) {
-        room.indices[i] = room.base + CORNERS[i];
-    }
+    add_corners(&room);
     return true;
 }
 
@@ -387,6 +403,58 @@ bool draw_line(Draw *draw, const double ends[static 4], double width, uint32_t c
     m.y         = middle[1];
     Shape shape = { .half_width = length / 2, .half_height = width / 2 };
     return draw_shape(draw, &m, &shape, color, reason);
+}
+
+// ---- Text
+
+float draw_scale_of(const Draw *draw) {
+    const Matrix *m = &draw->states[draw->depth].matrix;
+    return (float)fmax(hypot(m->a, m->b), hypot(m->c, m->d));
+}
+
+static bool draw_piece(Draw *draw, const Matrix *m, const Piece *piece, uint32_t color, const char **reason) {
+    Room room;
+    if (!take_room(draw, piece->picture, 4, 6, &room, reason)) {
+        return false;
+    }
+    for (int i = 0; i < 4; i++) {
+        bool   is_right = i % 2 == 1, is_low = i >= 2;
+        double pixel[2];
+        to_pixels(m, (double)(piece->x + (is_right ? piece->width : 0)),
+                  (double)(piece->y + (is_low ? piece->height : 0)), pixel);
+        room.vertices[i] = (Vertex){
+            .position = { (float)pixel[0], (float)pixel[1] },
+            .place    = { 1, 0 },
+            .half     = { -1, -1 }, // Its edges are transparent already
+            .part     = { piece->part[is_right ? 2 : 0], piece->part[is_low ? 3 : 1] },
+        };
+        set_color(&room.vertices[i], color, state_of(draw)->alpha);
+    }
+    add_corners(&room);
+    return true;
+}
+
+bool draw_text(Draw *draw, const Glyph *glyph, double x, double y, uint32_t color, const char **reason) {
+    Matrix m     = state_of(draw)->matrix;
+    double scale = (double)glyph->scale, place[2];
+    if (!are_places((double[]){ x, y }, 2, reason)) {
+        return false;
+    }
+    if (is_clip_empty(state_of(draw)) || glyph->count == 0) {
+        return true;
+    }
+    to_pixels(&m, x, y, place);
+    m = (Matrix){ m.a / scale, m.b / scale, m.c / scale, m.d / scale, place[0], place[1] };
+    // Upright and in the size in which it was painted, each of its pixels becomes one of the screen
+    if (fabs(m.a - 1) < 1e-4 && fabs(m.d - 1) < 1e-4 && fabs(m.b) < 1e-4 && fabs(m.c) < 1e-4) {
+        m = (Matrix){ 1, 0, 0, 1, round(m.x), round(m.y) };
+    }
+    for (size_t i = 0; i < glyph->count; i++) {
+        if (!draw_piece(draw, &m, &glyph->pieces[i], glyph->has_color ? 0xFFFFFFFF : color, reason)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // ---- Polygons
@@ -451,7 +519,7 @@ static bool add_polygon(Draw *draw, const Polygon *polygon, uint32_t color, cons
     if (triangles == 0) {
         return true;
     }
-    if (!take_room(draw, 2 * (size_t)count, triangles + 6 * (size_t)count, &room, reason)) {
+    if (!take_room(draw, nullptr, 2 * (size_t)count, triangles + 6 * (size_t)count, &room, reason)) {
         return false;
     }
     for (uint32_t i = 0; i < count; i++) {

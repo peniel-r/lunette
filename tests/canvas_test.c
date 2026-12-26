@@ -42,6 +42,26 @@ static CallStatus test_pixel(Call *call) {
     return CALL_OK;
 }
 
+// How many pixels of the last frame have this much of a color: 0 red, 1 green, 2 blue
+static CallStatus test_count(Call *call) {
+    const CanvasView *view   = canvas_of(call);
+    Gpu              *gpu    = ui_of(call->app)->gpu;
+    Frame             frame  = draw_frame(view->draw);
+    size_t            count  = (size_t)frame.width_px * frame.height_px;
+    uint8_t          *pixels = calloc(count + 1, 4);
+    int64_t           found  = 0;
+    if (pixels == nullptr || !gpu_read(gpu, view->draw, pixels)) {
+        free(pixels);
+        return call_misuse(call, "there are no pixels");
+    }
+    for (size_t i = 0; i < count; i++) {
+        found += pixels[4 * i + (size_t)call->arguments[0].integer] >= call->arguments[1].integer;
+    }
+    free(pixels);
+    call->result = value_integer(found);
+    return CALL_OK;
+}
+
 // How many frames went to the GPU
 static CallStatus test_shown(Call *call) {
     const CanvasView *view = canvas_of(call);
@@ -120,6 +140,7 @@ static const Function FUNCTIONS[] = {
     { "note", test_note, "number: integer", "", nullptr, "." },
     { "is_running", test_is_running, "", "boolean", nullptr, "." },
     { "raw_pixel", test_pixel, "x: integer, y: integer", "string", nullptr, "." },
+    { "raw_count", test_count, "channel: integer, least: integer", "integer", nullptr, "." },
     { "shown", test_shown, "", "integer", nullptr, "." },
     { "refresh", test_refresh, "", "number", nullptr, "." },
     { "minimize", test_minimize, "on: boolean", "", nullptr, "." },
@@ -143,6 +164,9 @@ static const Module TEST_MODULE = { .name           = "test",
 // A frame is recorded while its function runs, so it is read when that has ended
 #define PIXEL                                                                                                          \
     "local function pixel(x, y) while test.is_running() do time.sleep(0) end return test.raw_pixel(x, y) end\n"
+#define CHANNEL                                                                                                        \
+    "local function count(c, least) while test.is_running() do time.sleep(0) end return test.raw_count(c, least) "     \
+    "end\n"
 #define UNTIL                                                                                                          \
     "local function until_true(f) local t = time.now() while not f() do time.sleep(0.005)\n"                           \
     "if time.now() - t > 5 then error('it takes too long', 2) end end end\n"
@@ -295,6 +319,77 @@ static const Script SCRIPTS[] = {
             "end)\n"
             "t:close() w:close() assert(longest < 0.3, longest)",
       nullptr },
+    { "the size of a text",
+      UNTIL
+      "local a, b, c, d, e, f local w = open { ui.canvas { on_frame = function(g)\n"
+      "a, b, c = g:text_size('Hello'), g:text_size('Hi'), g:text_size('Hello', { size = 32 })\n"
+      "d, e = g:text_size('Hello Hello Hello', { width = 60 }), g:text_size('\\xff\\xfe') f = "
+      "g:text_size('\\u{FFFD}\\u{FFFD}') end } }\n"
+      "until_true(function() return f end) assert(a[1] > b[1] and b[1] > 0) assert(math.abs(c[2] - 2 * a[2]) < 1, "
+      "c[2])\n"
+      "assert(d[1] <= 60 and d[2] > 2 * a[2], d[2]) same(e[1], f[1]) assert(e[1] > 0) w:close()",
+      nullptr },
+    { "a text has its color and its place",
+      PIXEL UNTIL
+      "local s, n = nil, 0 local w = open { ui.canvas { width = 200, height = 120, background = '#000000', on_frame = "
+      "function(g)\n"
+      "s = g:text_size('██', { size = 30 }) g:text('██', 100, 0, '#ff0000', { size = 30, align = 'center' }) n = n + "
+      "1\n"
+      "g:text('██', 200, 60, '#00ff00', { size = 30, align = 'right', bold = true }) end } }\n"
+      "until_true(function() return n > 1 end) local half = s[1] // 2 local y = s[2] // 2\n"
+      "same(pixel(100, y), '#ff0000') same(pixel(100 - half + 4, y), '#ff0000') same(pixel(100 + half - 4, y), "
+      "'#ff0000')\n"
+      "same(pixel(100 - half - 4, y), '#000000') same(pixel(100 + half + 4, y), '#000000') same(pixel(190, 60 + y), "
+      "'#00ff00')\n"
+      "same(pixel(100, 60 + y), '#000000') same(test.shown(), 1) w:close()",
+      nullptr },
+    { "text that is turned and at another scaling",
+      PIXEL UNTIL
+      "local n = 0 local w = open { ui.canvas { width = 100, height = 100, background = '#000000', on_frame = "
+      "function(g)\n"
+      "g:move(60, 10) g:rotate(90) g:text('███', 0, 0, '#ff0000', { size = 30 }) n = n + 1 end } }\n"
+      "until_true(function() return n > 1 end) same(pixel(45, 30), '#ff0000') same(pixel(70, 30), '#000000')\n"
+      "test.dpi(192) local a = n until_true(function() return n > a + 1 end) same(pixel(90, 60), '#ff0000') "
+      "same(pixel(140, 60), '#000000') w:close()",
+      nullptr },
+    { "a line that is wider than the picture for all texts",
+      PIXEL UNTIL
+      "local n, s = 0 local w = open { ui.canvas { width = 100, height = 50, background = '#000000', on_frame = "
+      "function(g)\n"
+      "local t = ('█'):rep(400) s = g:text_size(t, { size = 20 }) g:move(-s[1] + 50, 0) g:text(t, 0, 0, '#ff0000', { "
+      "size = 20 }) n = n + 1 end } }\n"
+      "until_true(function() return n > 1 end) assert(s[1] > 3000) local y = s[2] // 2 same(pixel(1, y), '#ff0000') "
+      "same(pixel(45, y), '#ff0000') same(pixel(54, y), '#000000') w:close()",
+      nullptr },
+    { "an emoji keeps its colors",
+      CHANNEL UNTIL
+      "local n, t = 0, 'O' local w = open { ui.canvas { background = '#000000', on_frame = function(g)\n"
+      "g:text(t, 10, 10, '#ff0000', { size = 40 }) n = n + 1 end } } until_true(function() return n > 1 end)\n"
+      "assert(count(0, 200) > 50) same(count(1, 100), 0) t = 'O😀' local a = n until_true(function() return n > a + 1 "
+      "end)\n"
+      "assert(count(1, 100) > 50, count(1, 100)) w:close()",
+      nullptr },
+    { "5,000 different texts in 50 frames",
+      UNTIL "local n = 0 local w = open { ui.canvas { on_frame = function(g) n = n + 1\n"
+            "for i = 1, 100 do g:text(('text %d of %d'):format(i, n), i, i, '#ffffff') end end } }\n"
+            "until_true(function() return n >= 50 end) w:close()",
+      nullptr },
+    { "different texts for minutes",
+      CHANNEL UNTIL
+      "local n = 0 local w = open { ui.canvas { background = '#000000', on_frame = function(g) n = n + 1\n"
+      "for i = 1, 20 do g:text(('%d %d'):format(i, n), i, i, '#ffffff', { size = 90 }) end end } }\n"
+      "until_true(function() return n >= 60 end) assert(count(0, 200) > 500) w:close()",
+      nullptr },
+    { "too many different texts in one frame",
+      "open { ui.canvas { on_frame = function(g) for i = 1, 4000 do g:text(i .. ' text', 0, 0, '#ffffff', { size = 90 "
+      "}) end end } }",
+      "too many different texts" },
+    { "a size of text that is none",
+      "open { ui.canvas { on_frame = function(g) g:text('a', 0, 0, '#ffffff', { size = 0 }) end } }",
+      "the size of a text" },
+    { "an align that is none",
+      "open { ui.canvas { on_frame = function(g) g:text('a', 0, 0, '#ffffff', { align = 'top' }) end } }",
+      "align must be" },
     { "places that are none",
       "local w w = open { ui.canvas { on_frame = function(g) g:rect(0 / 0, 0, 1, 1, '#ffffff') end } }",
       "places and sizes must be between" },
