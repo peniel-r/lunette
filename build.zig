@@ -106,6 +106,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.option(std.lang.Optimize, "optimize", "Optimization mode (default: fast)") orelse .fast;
     if (target.result.os.tag != .windows) @panic("Lunette supports Windows only");
 
+    const sdl_library = sdl.library(b, target, optimize);
     const canvas = b.addExecutable(.{
         .name = "canvas-spike",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
@@ -113,7 +114,7 @@ pub fn build(b: *std.Build) void {
     canvas.root_module.addIncludePath(b.path("src"));
     canvas.root_module.addCSourceFile(.{ .file = b.path("spikes/canvas/main.c"), .flags = c_flags });
     canvas.root_module.addCSourceFile(.{ .file = b.path("src/render/render.cpp"), .flags = cpp_flags });
-    canvas.root_module.linkLibrary(sdl.library(b, target, optimize));
+    canvas.root_module.linkLibrary(sdl_library);
     for ([_][]const u8{ "d2d1", "d3d11", "dcomp", "dwmapi", "dwrite", "dxgi", "dxguid", "gdi32", "ole32", "psapi", "user32", "uuid" }) |name|
         canvas.root_module.linkSystemLibrary(name, .{});
     b.installArtifact(canvas);
@@ -138,26 +139,38 @@ pub fn build(b: *std.Build) void {
     });
     toml.root_module.addCSourceFiles(.{ .root = toml_source, .files = &.{"tomlc17.c"}, .flags = &.{"-std=c11"} });
 
+    // Everything but main, compiled once for the program and all tests
+    const core = b.addLibrary(.{
+        .name = "lunette-core",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    core.root_module.addIncludePath(b.path("src"));
+    core.root_module.addIncludePath(lua_source);
+    core.root_module.addIncludePath(toml_source);
+    core.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
+    core.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
+    core.root_module.linkLibrary(lua);
+    core.root_module.linkLibrary(toml);
+    core.root_module.linkLibrary(sdl_library);
+    for (lunette_libraries ++ winrt_libraries) |name| core.root_module.linkSystemLibrary(name, .{});
+
     const lunette = b.addExecutable(.{
         .name = "lunette",
         .win32_manifest = b.path("src/lunette.manifest"),
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
     lunette.root_module.addIncludePath(b.path("src"));
-    lunette.root_module.addIncludePath(lua_source);
-    lunette.root_module.addIncludePath(toml_source);
-    lunette.root_module.addCSourceFiles(.{ .files = lunette_sources ++ [_][]const u8{"src/main.c"}, .flags = c_flags });
-    lunette.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
-    lunette.root_module.linkLibrary(lua);
-    lunette.root_module.linkLibrary(toml);
-    for (lunette_libraries ++ winrt_libraries) |name| lunette.root_module.linkSystemLibrary(name, .{});
+    lunette.root_module.addCSourceFile(.{ .file = b.path("src/main.c"), .flags = c_flags });
+    lunette.root_module.linkLibrary(core);
     b.installArtifact(lunette);
 
     const only = b.option([]const u8, "test", "Run only the tests in tests/<name>_test.c");
     var found = only == null;
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
-    for ([_][]const u8{ "accessible", "edit", "event", "fs", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    const asan = Asan.init(b, lua_source, toml_source, sdl_library);
+    for ([_][]const u8{ "accessible", "edit", "event", "fs", "gpu", "host", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -169,15 +182,14 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addIncludePath(b.path("src"));
         exe.root_module.addIncludePath(lua_source);
         exe.root_module.addIncludePath(toml_source);
-        exe.root_module.addCSourceFiles(.{ .files = lunette_sources, .flags = c_flags });
         exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
-        exe.root_module.addCSourceFile(.{ .file = b.path(render_source), .flags = cpp_flags });
-        exe.root_module.linkLibrary(lua);
-        exe.root_module.linkLibrary(toml);
-        for (lunette_libraries ++ winrt_libraries ++ [_][]const u8{ "psapi", "ws2_32" }) |library| exe.root_module.linkSystemLibrary(library, .{});
+        exe.root_module.linkLibrary(core);
+        exe.root_module.linkLibrary(lua); // Its headers and those of SDL
+        exe.root_module.linkLibrary(sdl_library);
+        for ([_][]const u8{ "psapi", "ws2_32" }) |library| exe.root_module.linkSystemLibrary(library, .{});
         b.step(b.fmt("{s}-exe", .{name}), b.fmt("Build zig-out/bin/{s}-test.exe, whose argument chooses tests", .{name})).dependOn(&b.addInstallArtifact(exe, .{}).step);
         test_step.dependOn(&b.addRunArtifact(exe).step);
-        asan_step.dependOn(addAsanTest(b, name, source, lua_source, toml_source));
+        asan_step.dependOn(asan.addTest(name, source));
     }
 
     if (!found) @panic("there are no tests with this name");
@@ -232,39 +244,58 @@ pub fn build(b: *std.Build) void {
     b.step("spike-calls", "Measure calls between Lua and C").dependOn(&b.addRunArtifact(calls).step);
 }
 
-// Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang
-fn addAsanTest(b: *std.Build, name: []const u8, source: std.Build.LazyPath, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath) *std.Build.Step {
-    const clang = b.addSystemCommand(&.{ "clang", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS", "-D_WIN32_WINNT=0x0A00" });
-    const render = b.addSystemCommand(&.{ "clang", "-c", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_WIN32_WINNT=0x0A00" });
-    render.addArgs(cpp_flags);
-    render.addPrefixedDirectoryArg("-I", b.path("src"));
-    render.addFileArg(b.path(render_source));
-    render.addFileInput(b.path("src/render/render.h"));
-    render.addArg("-o");
-    const render_object = render.addOutputFileArg("render.o");
-    // Without the manifest, Windows gives the program an old comctl32, which has no dialogs for questions
-    const files = b.addWriteFiles();
-    _ = files.addCopyFile(b.path("src/lunette.manifest"), "lunette.manifest");
-    const windres = b.addSystemCommand(&.{ "windres", "-O", "coff" });
-    windres.addPrefixedDirectoryArg("-I", files.getDirectory());
-    windres.addFileArg(files.add("manifest.rc", "1 24 \"lunette.manifest\"\n"));
-    const manifest = windres.addOutputFileArg("manifest.o");
-    clang.addArgs(c_flags);
-    clang.addPrefixedDirectoryArg("-I", b.path("src"));
-    clang.addPrefixedDirectoryArg("-isystem", lua_source);
-    clang.addPrefixedDirectoryArg("-isystem", toml_source);
-    for (lunette_sources) |file| clang.addFileArg(b.path(file));
-    clang.addFileArg(source);
-    clang.addFileArg(render_object);
-    clang.addFileArg(manifest);
-    for (lunette_headers) |file| clang.addFileInput(b.path(file));
-    clang.addArg("-w"); // The warnings of Lua and tomlc17 are not ours to fix
-    for (lua_sources) |file| clang.addFileArg(lua_source.path(b, file));
-    clang.addFileArg(toml_source.path(b, "tomlc17.c"));
-    for (lunette_libraries) |library| clang.addArg(b.fmt("-l{s}", .{library}));
-    clang.addArgs(&.{ "-lruntimeobject", "-lpsapi", "-lws2_32", "-o" });
-    const exe = clang.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
-    const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));
-    run.addFileArg(exe);
-    return &run.step;
-}
+// Zig has no AddressSanitizer for Windows, so this uses LLVM's own Clang. Each file is compiled once for all tests
+const Asan = struct {
+    b: *std.Build,
+    includes: [4]std.Build.LazyPath,
+    objects: []std.Build.LazyPath,
+    sdl_library: *std.Build.Step.Compile,
+
+    fn init(b: *std.Build, lua_source: std.Build.LazyPath, toml_source: std.Build.LazyPath, sdl_library: *std.Build.Step.Compile) Asan {
+        var self: Asan = .{
+            .b = b,
+            .includes = .{ b.path("src"), lua_source, toml_source, b.dependency("sdl", .{}).path("include") },
+            .objects = b.allocator.alloc(std.Build.LazyPath, lunette_sources.len + lua_sources.len + 3) catch @panic("OOM"),
+            .sdl_library = sdl_library,
+        };
+        for (lunette_sources, 0..) |file, i| self.objects[i] = self.compile(b.path(file), c_flags);
+        for (lua_sources, lunette_sources.len..) |file, i| self.objects[i] = self.compile(lua_source.path(b, file), &.{ "-std=c99", "-w" });
+        const rest = self.objects[lunette_sources.len + lua_sources.len ..];
+        rest[0] = self.compile(toml_source.path(b, "tomlc17.c"), &.{ "-std=c11", "-w" });
+        rest[1] = self.compile(b.path(render_source), cpp_flags);
+
+        // Without the manifest, Windows gives the program an old comctl32, which has no dialogs for questions
+        const files = b.addWriteFiles();
+        _ = files.addCopyFile(b.path("src/lunette.manifest"), "lunette.manifest");
+        const windres = b.addSystemCommand(&.{ "windres", "-O", "coff" });
+        windres.addPrefixedDirectoryArg("-I", files.getDirectory());
+        windres.addFileArg(files.add("manifest.rc", "1 24 \"lunette.manifest\"\n"));
+        rest[2] = windres.addOutputFileArg("manifest.o");
+        return self;
+    }
+
+    fn compile(self: Asan, source: std.Build.LazyPath, flags: []const []const u8) std.Build.LazyPath {
+        const clang = self.b.addSystemCommand(&.{ "clang", "-c", "-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address", "-D_CRT_SECURE_NO_WARNINGS", "-D_WIN32_WINNT=0x0A00" });
+        clang.addArgs(flags);
+        clang.addPrefixedDirectoryArg("-I", self.includes[0]);
+        for (self.includes[1..]) |include| clang.addPrefixedDirectoryArg("-isystem", include);
+        clang.addFileArg(source);
+        for (lunette_headers) |file| clang.addFileInput(self.b.path(file));
+        clang.addArg("-o");
+        return clang.addOutputFileArg("object.o");
+    }
+
+    fn addTest(self: Asan, name: []const u8, source: std.Build.LazyPath) *std.Build.Step {
+        const b = self.b;
+        const link = b.addSystemCommand(&.{ "clang", "-g", "-fsanitize=address" });
+        link.addFileArg(self.compile(source, c_flags));
+        for (self.objects) |object| link.addFileArg(object);
+        link.addArtifactArg(self.sdl_library); // Without AddressSanitizer, which still checks what it gets from us
+        for (lunette_libraries) |library| link.addArg(b.fmt("-l{s}", .{library}));
+        link.addArgs(&.{ "-lruntimeobject", "-lpsapi", "-lws2_32", "-lsetupapi", "-lversion", "-lwinmm", "-o" });
+        const exe = link.addOutputFileArg(b.fmt("{s}-test-asan.exe", .{name}));
+        const run = std.Build.Step.Run.create(b, b.fmt("run {s}-test-asan", .{name}));
+        run.addFileArg(exe);
+        return &run.step;
+    }
+};

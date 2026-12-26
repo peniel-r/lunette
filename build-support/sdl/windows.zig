@@ -5,13 +5,14 @@ const sources = @import("sources.zon");
 
 const flags = &.{ "-fno-strict-aliasing", "-fvisibility=hidden", "-DUSING_GENERATED_CONFIG_H" };
 
-/// SDL 3 as a static library, for Windows only.
+/// SDL 3 as a static library, for Windows only: Direct3D 12, WASAPI and gamepads. Its 2D renderers, OpenGL, Vulkan,
+/// DirectSound, cameras and Steam are left out.
 pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Step.Compile {
     const upstream = b.dependency("sdl", .{});
     const lib = b.addLibrary(.{
         .name = "SDL3",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .sanitize_c = .off }),
     });
     lib.root_module.addCMacro("SDL_STATIC_LIB", "1");
     lib.root_module.addIncludePath(upstream.path("include"));
@@ -153,7 +154,6 @@ pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.la
 
         // Enable various audio drivers
         .SDL_AUDIO_DRIVER_WASAPI = 1,
-        .SDL_AUDIO_DRIVER_DSOUND = 1,
         .SDL_AUDIO_DRIVER_DUMMY = 1,
 
         // Enable various input drivers
@@ -188,27 +188,8 @@ pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.la
         .SDL_VIDEO_DRIVER_DUMMY = 1,
         .SDL_VIDEO_DRIVER_WINDOWS = 1,
 
-        .SDL_VIDEO_RENDER_D3D = 1,
-        .SDL_VIDEO_RENDER_D3D11 = 1,
-        .SDL_VIDEO_RENDER_D3D12 = 1,
-        .SDL_VIDEO_RENDER_GPU = 1,
-
-        // Enable OpenGL support
-        .SDL_VIDEO_OPENGL = 1,
-        .SDL_VIDEO_OPENGL_WGL = 1,
-        .SDL_VIDEO_RENDER_OGL = 1,
-        .SDL_VIDEO_RENDER_OGL_ES2 = 1,
-        .SDL_VIDEO_OPENGL_ES2 = 1,
-        .SDL_VIDEO_OPENGL_EGL = 1,
-
-        // Enable Vulkan support
-        .SDL_VIDEO_VULKAN = 1,
-        .SDL_VIDEO_RENDER_VULKAN = 1,
-
         // Enable GPU support
-        .SDL_GPU_D3D11 = 1,
         .SDL_GPU_D3D12 = 1,
-        .SDL_GPU_VULKAN = 1,
 
         // Enable system power support
         .SDL_POWER_WINDOWS = 1,
@@ -218,11 +199,7 @@ pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.la
         .SDL_FSOPS_WINDOWS = 1,
 
         // Enable the camera driver
-        .SDL_CAMERA_DRIVER_MEDIAFOUNDATION = 1,
         .SDL_CAMERA_DRIVER_DUMMY = 1,
-
-        // Enable Steam storage
-        .SDL_STORAGE_STEAM = 1,
 
         // Supporting these input drivers requires the winrt headers when cross compiling, which is
         // a bit annoying for cross compilation as Microsoft doesn't make the license on these very
@@ -232,6 +209,7 @@ pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.la
         .HAVE_GAMEINPUT_H = 0,
 
         // Unused
+        .SDL_STORAGE_STEAM = false,
         .SDL_AUDIO_DRIVER_ALSA_DYNAMIC = "",
         .SDL_AUDIO_DRIVER_JACK_DYNAMIC = "",
         .SDL_AUDIO_DRIVER_PIPEWIRE_DYNAMIC = "",

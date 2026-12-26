@@ -8,7 +8,7 @@ A milestone is finished when its last line is true and its tests pass, also with
 - [ ] The same on AMD or Intel graphics, with two monitors of different scaling, and with a real keyboard and input method
 - [x] Lua 5.5 host: memory cap, time limits, hostile scripts, see [DESIGN.md](DESIGN.md#time-limits)
 - [x] What a call from Lua to C costs, with all the checks of a descriptor: about 50 ns, see [DESIGN.md](DESIGN.md#calls)
-- [ ] Compile only the parts of SDL that are used: the first build takes over six minutes
+- [x] Compile only the parts of SDL that are used: the first build took over six minutes
 
 Done when the targets in DESIGN.md are confirmed or corrected by measurements.
 

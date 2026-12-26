@@ -249,7 +249,7 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 
 - **Lua 5.5**: `lua_pushexternalstring`. brim and termica use 5.4.7, which does not have it.
 - **`zig build`**: the recipe for SDL exists there. Zig has no AddressSanitizer for Windows, so those tests use LLVM Clang, as in brim.
-- **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input.
+- **SDL 3, static**: GPU, audio and gamepads in one dependency. Not for windows, forms or input. Its 2D renderers, OpenGL, Vulkan, cameras and the files for other systems are left out: it compiles in 1 minute instead of 6. The linker drops what is not used, so it costs nothing in a program without it.
 - **WinHTTP** and the Windows Runtime: they come with Windows, and are updated with it.
 - **tomlc17** for `app.toml`: termica uses it already, and it reports lines, limits its depth and checks UTF-8.
 

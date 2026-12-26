@@ -38,7 +38,7 @@ lunette run examples/wmstack                 # talks to WMStack
 
 ## Build
 
-Needs Zig 0.17.1. The first build compiles SDL, which takes several minutes.
+Needs Zig 0.17.1. The first build compiles SDL, which takes a minute or two.
 
 ```powershell
 zig build                                    # to zig-out\bin

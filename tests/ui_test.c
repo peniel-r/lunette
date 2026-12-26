@@ -683,6 +683,7 @@ int main(int argc, char **argv) {
         if (argc < 2) {
             check_growth(&running);
         }
+        check(GetModuleHandleW(L"d3d12.dll") == nullptr, "a form loads no GPU driver", "it does");
         run_script(&running, &(Script){ "garbage is collected", "collectgarbage() collectgarbage()", nullptr });
         running_check(&running, nullptr, 0); // That no memory is left
     }
