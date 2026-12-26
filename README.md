@@ -4,7 +4,7 @@ A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and
 
 A lunette is a window in the shape of a half moon. *Lua* is the moon; the rest is windows.
 
-**Status:** milestone 3 is done, apart from a trial with two monitors and with Narrator. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). GPU graphics exist only as a prototype, audio not yet.
+**Status:** milestone 4 is done. Lunette runs apps with limits on time and memory, checked calls between Lua and C, and tasks that wait without blocking each other. They can open windows with controls, menus and dialogs, draw on the graphics card, read the keyboard, the mouse and gamepads, and use files, other programs, the web, named pipes, the clipboard, power, monitors and notifications: see [docs/reference.md](docs/reference.md). Audio and serial ports come next, then isolation for apps of others: see [PLAN.md](PLAN.md).
 
 ```lua
 local progress = ui.progress { label = "Copied" }
@@ -31,6 +31,8 @@ An app is a folder with `app.toml` and `main.lua`:
 lunette check examples/hello                 # looks for mistakes, also misspelled names, without running it
 lunette run examples/hello Ada Grace
 lunette run examples/settings                # a window with settings
+lunette run examples/comets                  # a game, with the keyboard or a gamepad
+lunette run examples/water                   # a shader
 lunette run examples/wmstack                 # talks to WMStack
 ```
 
@@ -44,6 +46,7 @@ Needs Zig 0.17.1. The first build compiles SDL, which takes a minute or two.
 zig build                                    # to zig-out\bin
 zig build test                               # and test-asan, which needs LLVM's Clang
 zig build docs                               # writes docs from the descriptions of the modules
+zig build bench                              # what a frame with 1,000 shapes costs
 zig build spike-calls                        # what calls between Lua and C cost
 zig build spike-canvas -- direct3d12         # or vulkan; shows a small window for about 25 seconds
 ```

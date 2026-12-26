@@ -228,6 +228,23 @@ pub fn build(b: *std.Build) void {
 
     if (!found) @panic("there are no tests with this name");
 
+    const bench = b.addExecutable(.{
+        .name = "frame-bench",
+        .win32_manifest = b.path("src/lunette.manifest"),
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    bench.root_module.addIncludePath(b.path("src"));
+    bench.root_module.addIncludePath(lua_source);
+    bench.root_module.addIncludePath(toml_source);
+    bench.root_module.addCSourceFile(.{ .file = b.path("bench/frame.c"), .flags = c_flags });
+    bench.root_module.linkLibrary(core);
+    bench.root_module.linkLibrary(lua);
+    bench.root_module.linkLibrary(sdl_library);
+    bench.root_module.linkSystemLibrary("psapi", .{});
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.has_side_effects = true;
+    b.step("bench", "Measure what a frame with 1,000 shapes costs").dependOn(&run_bench.step);
+
     // The program itself, with the example
     const hello = b.addRunArtifact(lunette);
     hello.addArg("run");
@@ -235,7 +252,7 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    for ([_][2][]const u8{ .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "water", "1 file is" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "comets", "1 file is" }, .{ "hello", "2 files are" }, .{ "settings", "1 file is" }, .{ "water", "1 file is" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));

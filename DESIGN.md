@@ -14,9 +14,12 @@ A runtime, not a Windows service: services run in session 0, where there is no d
             tasks, checks of every call                 → kernel, modules
  kernel     life of an app, its files, handles, capabilities,
             loop for timers and workers                 → platform, base
- modules    ui, fs, process, net, system, ...; later
-            gpu, audio, input, device                   → ui, kernel, platform, base
- ui         windows, controls, menus, screen readers    → kernel, render, base
+ modules    ui, gpu, gamepad, fs, process, net, ...;
+            later audio, device                         → ui, gpu, kernel, platform, base
+ ui         windows, controls, menus, screen readers,
+            the canvas and its clock                    → gpu, kernel, render, base
+ gpu        frames of a canvas, texts and pictures
+            on the graphics card                        → kernel, render, platform, base
  render     Direct2D behind a C interface               → nothing
  platform   Win32, WinRT, SDL                           → base
  base       arenas, text views, errors, JSON, log       → nothing
@@ -37,7 +40,8 @@ A layer may use only what its row names.
 | What | Where | Until |
 | --- | --- | --- |
 | Arguments, temporary text | arena of the call | the call returns |
-| Draw commands | arena of the frame | the next frame |
+| A frame of a canvas | arrays that the canvas keeps | the frame after the next |
+| Pictures, shaders | the graphics card, with a count of users | no frame uses them any more |
 | Configuration, descriptors | arena of the app | the app ends |
 | Objects of Lua | `malloc` with a cap | the garbage collector, or the app ends |
 | Objects of Windows and SDL | handle table | they are closed |
@@ -194,7 +198,7 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 
 **Forms** use Direct2D on the CPU (WARP) with DirectComposition, from brim. A form costs 4 MB and no GPU driver. More in [Windows and forms](#windows-and-forms).
 
-<a id="canvas"></a>**Canvas.** `spikes/canvas` puts an `SDL_GPU` canvas into a child window of such a form. Measured on a GTX 1660 at 60 Hz with SDL 3.4.20:
+<a id="canvas"></a>**Canvas.** `ui.canvas` is a child window in a form, on which the graphics card draws with Direct3D 12 through `SDL_GPU`. A prototype, `spikes/canvas`, measured first (GTX 1660, 60 Hz):
 
 | | Direct3D 12 | Vulkan |
 | --- | ---: | ---: |
@@ -204,17 +208,23 @@ With the real dispatcher in `src/bind/bind.c`, a method of `Buffer` costs 60 to 
 | A new device for every canvas adds | 1 to 4 MB each time | nothing clear |
 | One device for all canvases adds | 0 | 0 |
 
-What follows from it:
+- **Only Direct3D 12.** Every PC with Windows 11 has it, and Vulkan needs more memory. Without it the canvas stays empty, and the log says why.
+- **The first canvas loads the GPU**, on another thread, since the driver takes half a second. One device stays for all canvases until the app ends: closing it does not give the memory back, and opening it again leaks. An app without a canvas never loads the driver.
+- **Nothing of a form can lie on top of a canvas**: it is a window of its own. An outer window around it cuts off what a scrolling group hides.
+- **`on_frame` records, C draws.** Lua describes a frame with a `Painter`, `src/gpu/draw.c` turns it into triangles, and the frame goes to the graphics card when the function has ended. It can wait; there are never two at once. If it is the same as the one before, nothing is shown again.
+- **One clock for all canvases of an app** is a thread that waits for the screen. It rests when nothing is animated or seen.
+- **Every shape is a rectangle for the shader**, which computes how much of each pixel the shape covers. So edges are smooth at any size and angle, without multisampling. Polygons are cut into triangles by us, with a border of one pixel.
+- **Texts are painted once by Direct2D** into pages of 1,024 by 1,024 pixels, which stay on the card. A page is never changed while a frame that waits may use it.
+- **Pictures** are PNG or JPEG, read by the codecs of Windows on another thread. `Picture:write` copies from a `buffer` straight into memory that the card reads.
+- **A lost device**, for example after an update of the driver: canvases go on by themselves, pictures and shaders have to be loaded again. Until then they draw nothing, and `is_lost` says so. An error while drawing would stop the canvas instead.
 
-1. **Direct3D 12 first**, Vulkan only if there is none.
-2. **The GPU is loaded by the first canvas**, and then one device stays until the app ends. Closing the device does not give the memory back, and with Direct3D 12 opening it again leaks.
-3. **Forms are composed under child windows** (`over_children = false`). brim composes over them, which hides a canvas completely. So nothing of a form can lie on top of a canvas: menus and tooltips need windows of their own.
-4. **Input belongs to the kernel, not to SDL.** SDL thinks a window has the focus only if it is the foreground window, which a child never is. A key that is down when the canvas loses the focus stays down in SDL for good. Our own window procedure sees all keys and focus changes, also with SDL in between. SDL stays for the GPU, audio and gamepads.
-5. SDL works with our own message loop, adopts our window and gives it back unharmed. The first frame after a resize already has the new size.
+**Shaders** of apps are compiled before, with `dxc.exe`, and need the capability `gpu.shaders`. `lunette doc shader` writes the file that they include; it holds the code for the smooth edges, which our own shaders use too. We check the container, Direct3D its signature: of 300 files with random changes it took none. A shader that never ends cannot be stopped by us. Windows resets the graphics card after two seconds.
 
-Not tested yet: other graphics cards, scaling that changes between monitors, input methods, real key presses (the prototype posts messages), several canvases at once.
+**Keyboard and mouse** come from our own window procedure, not from SDL, which believes that a child window never has the focus. Keys are named by their place on a keyboard of the USA. When a canvas loses the keyboard, it lets go of all keys, buttons and the mouse, with an event for each. While it has the mouse for itself, Escape gives it back, so an app cannot keep it.
 
-**Commands.** Lua records what to draw, C replays it, as in termica. A frame that Lua does not change costs no Lua.
+**Gamepads** come from SDL, on a thread of their own: DirectInput needs 0.1 to 0.6 s to look for them, at the start and each time that a device is plugged in. The main thread asks for their state once in each turn and does not wait if that thread is busy.
+
+`zig build bench` measures a frame, `tests/gpu_test.c` and `tests/canvas_test.c` read pixels back from the card. Not tested: cards of AMD and Intel, a PC with two cards, scaling that changes between monitors, a real reset of the card, input methods, real gamepads.
 
 ## Windows and forms
 
@@ -239,11 +249,12 @@ To be enforced by a benchmark, as in brim. Measured on the development PC with a
 
 | | Target | Measured |
 | --- | --- | --- |
-| App with a form, no canvas: private memory | 12 MB | 9 MB, 11 MB after resizing |
+| App with a form, no canvas: private memory | 12 MB | 8 to 10 MB |
 | Idle, no timers | 0.2% of one core | 0.0%; 0.6% while a caret blinks |
-| Start until the first form is visible | 250 ms | 75 to 106 ms |
+| Start until the first form is visible | 250 ms | 86 to 116 ms |
 | Handling a call from Lua, without the work itself | 0.1 µs | 0.06 to 0.08 µs |
-| CPU for a frame with 1,000 shapes | 2 ms | not yet |
+| CPU for a frame with 1,000 shapes, from Lua to the GPU | 2 ms | 1.0 ms, 1.4 ms for 1 of 100 frames (`zig build bench`) |
+| Frames of `examples/comets` that are late | 1% | 0 of 1,162 |
 
 ## Choices
 

@@ -50,11 +50,15 @@ Ideas: programs without a console window, an icon for each app, sorting tables, 
 
 ## 4 Canvas and input
 
-- [ ] 2D drawing with lines, shapes, text and pictures; textures and buffers without copies
-- [ ] Keyboard, mouse with relative movement, gamepads
-- [ ] Shaders compiled ahead of time, behind a capability
+- [x] 2D drawing with lines, shapes, text and pictures, see [DESIGN.md](DESIGN.md#canvas)
+- [x] Keyboard, mouse with relative movement, gamepads
+- [x] Shaders compiled ahead of time, behind a capability
+- [x] `examples/comets`, a game, and `examples/water`, a shader
+- [ ] Try it with a real gamepad, and with graphics of AMD or Intel
 
-Done when a small game keeps its frame rate, and an app without a canvas never loads a GPU driver.
+Done when a small game keeps its frame rate, and an app without a canvas never loads a GPU driver. Both are measured: see the targets in DESIGN.md.
+
+Ideas: pictures of a canvas for tests of apps, drawing into a picture, sprites in one call for tens of thousands of them.
 
 ## 5 Audio and devices
 
