@@ -24,6 +24,7 @@ local tone, recorded = make_tone(), nil
 local samples, voices = nil, {}
 local volume = 0.6
 local canvas, status
+local width, height = 1, 1 -- Of the canvas, from the last frame
 
 local function press(index)
     if voices[index] then return end
@@ -43,7 +44,7 @@ end
 -- ---- Drawing
 
 local function draw(g)
-    local width, height = table.unpack(g:size())
+    width, height = table.unpack(g:size())
     local top, white = 90, width / 8
     if samples then -- What was recorded, as a line of peaks
         local step = samples:count() // math.floor(width / 3)
@@ -74,7 +75,6 @@ local function draw(g)
 end
 
 local function key_at(x, y)
-    local width, height = table.unpack(canvas:size())
     local white = width / 8
     if y < 90 then return nil end
     for i, after in pairs(BLACK) do

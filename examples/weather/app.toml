@@ -1,0 +1,5 @@
+name = "weather"
+
+[capabilities]
+net.http = ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+process.open = true    # The website of the service

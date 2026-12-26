@@ -1,0 +1,5 @@
+name = "pc"
+
+[capabilities]
+clipboard.write = true
+fs.drives = true

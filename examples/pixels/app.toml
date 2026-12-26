@@ -1,0 +1,4 @@
+name = "pixels"
+
+# The drawing is kept in the folder of the app, and a PNG goes where the user wants it
+[capabilities]

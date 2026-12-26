@@ -1,0 +1,6 @@
+name = "focus"
+
+[capabilities]
+audio.play = true
+notification.show = true
+power.keep_awake = true

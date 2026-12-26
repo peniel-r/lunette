@@ -1,0 +1,4 @@
+name = "notes"
+
+# Nothing: what the user picks in a dialog may be read and written until the app ends
+[capabilities]

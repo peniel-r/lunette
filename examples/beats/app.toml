@@ -1,0 +1,4 @@
+name = "beats"
+
+[capabilities]
+audio.play = true
