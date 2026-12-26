@@ -182,22 +182,24 @@ static Clay_SizingAxis sizing_of(const SizeRule *rule, bool is_height) {
                                                                                  : CLAY__SIZING_TYPE_FIT };
 }
 
-static void add_line(const Line *line, const ArrangedBox *box, int number, bool is_only) {
+static void add_line(Arranger *arranger, const Line *line, const ArrangedBox *box, int number, bool is_only) {
     static const Clay_TextAlignment ALIGNS[] = { CLAY_TEXT_ALIGN_LEFT, CLAY_TEXT_ALIGN_CENTER, CLAY_TEXT_ALIGN_RIGHT };
-    Clay_TextElementConfig         *config =
-        Clay__StoreTextElementConfig((Clay_TextElementConfig){ .userData = (void *)((uintptr_t)number + 1),
-                                                               .fontId   = box->is_bold,
-                                                               .fontSize = (uint16_t)lround(box->size * SIZE_STEPS),
-                                                               .textAlignment = ALIGNS[box->align] });
-    Clay_String text = { .length = (int32_t)line->text.length, .chars = line->text.data };
-    if (text.length == 0) { // It is as high as others
-        text = (Clay_String){ .length = 1, .chars = " " };
+    Clay_TextElementConfig          config   = { .userData      = (void *)((uintptr_t)number + 1),
+                                                 .fontId        = box->is_bold,
+                                                 .fontSize      = (uint16_t)lround(box->size * SIZE_STEPS),
+                                                 .textAlignment = ALIGNS[box->align] };
+    Clay_String                     text     = { .length = (int32_t)line->text.length, .chars = line->text.data };
+    double                          height   = 0;
+    if (text.length == 0) { // It is as high as others. Clay measures a lone space as no height, so it gets its font's
+        text    = (Clay_String){ .length = 1, .chars = " " };
+        height  = find_font(arranger, config.fontSize / SIZE_STEPS, box->is_bold)->height;
+        is_only = false;
     }
     if (!is_only) { // Otherwise the lines would lie on each other in a box that is not high enough
-        SizeRule fit = {};
+        SizeRule fit = {}, high = { .min = height };
         Clay__OpenElement();
         Clay__ConfigureOpenElement(
-            (Clay_ElementDeclaration){ .layout = { .sizing = { sizing_of(&fit, false), sizing_of(&fit, true) } } });
+            (Clay_ElementDeclaration){ .layout = { .sizing = { sizing_of(&fit, false), sizing_of(&high, true) } } });
     }
     Clay__OpenTextElement(text, config);
     if (!is_only) {
@@ -227,18 +229,18 @@ typedef struct {
     bool         is_content; // Only what is in it, as high as it wants to be
 } Tree;
 
-static void add_text(const Arranger *arranger, const Tree *tree, int box, int *line) {
+static void add_text(Arranger *arranger, const Tree *tree, int box, int *line) {
     int from = *line;
     while (*line < tree->line_count && arranger->lines[*line].box == box) {
         ++*line;
     }
     for (int i = from; i < *line; i++) {
-        add_line(&arranger->lines[i], &tree->all->boxes[box], i, *line - from == 1);
+        add_line(arranger, &arranger->lines[i], &tree->all->boxes[box], i, *line - from == 1);
     }
 }
 
 // What is in a box that scrolls is left out: that is a tree of its own
-static void add_boxes(const Arranger *arranger, const Tree *tree) {
+static void add_boxes(Arranger *arranger, const Tree *tree) {
     ArrangedBox *boxes = tree->all->boxes;
     int          line = 0, open = tree->first;
     int          left_out = -1; // What scrolls
@@ -330,11 +332,12 @@ static bool take_places(Arranger *arranger, const Tree *tree, const Clay_RenderC
     return true;
 }
 
-// Clay remembers the elements of all frames, and has a place for only so many
+// Clay remembers elements from one layout to the next, which would mix up trees that are laid out in the same frame
 static void forget_elements(Clay_Context *clay) {
     clay->layoutElementsHashMapInternal.length = 0;
-    clay->debugElementData.length              = 0;
+    clay->layoutElementsHashMapFreeList.length = 0;
     clay->scrollContainerDatas.length          = 0;
+    clay->transitionDatas.length               = 0;
     memset(clay->layoutElementsHashMap.internalArray, 0xFF,
            (size_t)clay->layoutElementsHashMap.capacity * sizeof(int32_t));
 }
@@ -352,7 +355,7 @@ static bool arrange(Arranger *arranger, const Tree *tree, const char **reason) {
                                                   : (Clay_Dimensions){ tree->all->width, tree->all->height });
         Clay_BeginLayout();
         add_boxes(arranger, tree);
-        Clay_RenderCommandArray commands = Clay_EndLayout();
+        Clay_RenderCommandArray commands = Clay_EndLayout(0); // The time is for transitions, which we have none of
         bool too_many = clay->booleanWarnings.maxElementsExceeded || clay->booleanWarnings.maxRenderCommandsExceeded ||
                         clay->wrappedTextLines.length >= clay->wrappedTextLines.capacity - 1;
         if (too_many || arranger->has_failed) {
