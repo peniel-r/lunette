@@ -12,6 +12,8 @@ constexpr float FIELD_WIDTH  = 160;
 constexpr float LIST_WIDTH   = 200;
 constexpr float LIST_HEIGHT  = 160;
 constexpr float CANVAS_WIDTH = 240, CANVAS_HEIGHT = 160;
+constexpr float GRAPH_HEIGHT = 48;
+constexpr float RING_SIZE    = 72;
 constexpr float SCROLL_BAR   = 14;
 constexpr float THUMB_LEAST  = 24;
 constexpr float EDIT_INSET   = 10;
@@ -36,15 +38,32 @@ static float least(float a, float b) {
 
 // ---- Text
 
+// In a size or at a place of its own
+static Layout *create_styled(const Control *control, float width) {
+    constexpr float RING_TEXT = 0.22f, TITLE = 1.6f; // As in render.cpp
+    LabelStyle      style = control->label_style;
+    float           usual = control->kind == CONTROL_RING ? least(control->box.width, control->box.height) * RING_TEXT
+                            : style == LABEL_TITLE        ? FONT_SIZE * TITLE
+                                                          : FONT_SIZE;
+    TextStyle       text  = { .size    = (control->text_size > 0 ? control->text_size : usual) *
+                                         (control->kind == CONTROL_RING ? 1 : control->ui->text_scale),
+                              .width   = control->kind == CONTROL_RING ? 0 : width,
+                              .align   = control->align,
+                              .is_bold = style == LABEL_STRONG || style == LABEL_TITLE };
+    return layout_create_styled(control->ui->renderer, &text, control->text.data, control->text.length);
+}
+
 Layout *control_label(Control *control, float width) {
     static const Font FONTS[] = {
         [LABEL_PLAIN] = FONT_BODY, [LABEL_DIM] = FONT_BODY, [LABEL_STRONG] = FONT_STRONG, [LABEL_TITLE] = FONT_TITLE
     };
     if (control->label == nullptr || control->label_width != width) {
         layout_destroy(control->label);
-        control->label =
-            layout_create(control->ui->renderer, FONTS[control->label_style], control->text.data, control->text.length,
-                          width, control->kind == CONTROL_LABEL ? LAYOUT_WRAPPED : LAYOUT_SHORTENED);
+        control->label = control->text_size > 0 || control->align != ALIGN_LEFT || control->kind == CONTROL_RING
+                             ? create_styled(control, width)
+                             : layout_create(control->ui->renderer, FONTS[control->label_style], control->text.data,
+                                             control->text.length, width,
+                                             control->kind == CONTROL_LABEL ? LAYOUT_WRAPPED : LAYOUT_SHORTENED);
         control->label_width = width;
     }
     return control->label;
@@ -125,6 +144,10 @@ static float find_natural_width(Control *control) {
             return width_of_tabs(control);
         case CONTROL_CANVAS:
             return CANVAS_WIDTH;
+        case CONTROL_GRAPH:
+            return FIELD_WIDTH;
+        case CONTROL_RING:
+            return RING_SIZE;
     }
     return 0;
 }
@@ -237,6 +260,10 @@ float control_height(Control *control, float width) {
             return height_of_tabs(control, width);
         case CONTROL_CANVAS:
             return CANVAS_HEIGHT;
+        case CONTROL_GRAPH:
+            return GRAPH_HEIGHT;
+        case CONTROL_RING:
+            return RING_SIZE;
     }
     return height + title_height(control);
 }
@@ -268,7 +295,7 @@ static void place_column(Control *column, Box inside) {
 static bool stretches(const Control *control) {
     return control->height == 0 &&
            (control->kind <= CONTROL_ROW || (control->kind >= CONTROL_EDITOR && control->kind <= CONTROL_TABS) ||
-            control->kind == CONTROL_CANVAS);
+            control->kind == CONTROL_CANVAS || control->kind == CONTROL_GRAPH);
 }
 
 // Those that are lower than the row stand in its middle, or at its end next to controls with a text above them

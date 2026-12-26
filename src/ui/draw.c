@@ -152,6 +152,18 @@ static uint32_t text_color(const Canvas *c, State state) {
     return state.is_enabled ? c->style->text : c->style->disabled;
 }
 
+// Of what shows a value. A contrast theme decides all colors
+static uint32_t value_color(const Canvas *c, const Control *control, State state) {
+    return !state.is_enabled                              ? c->style->disabled
+           : control->has_color && !c->style->is_contrast ? control->color
+                                                          : c->style->accent;
+}
+
+// Behind it, where a value could still come. Lets the background through, whatever that is
+static uint32_t rest_color(const Canvas *c) {
+    return c->style->is_contrast ? c->style->mark : with_opacity(c->style->text, 0.15f);
+}
+
 static void draw_focus(const Canvas *c, State state, Box box, float radius) {
     constexpr float DISTANCE = 3, WIDTH = 2;
     if (state.is_focused && c->window->shows_focus) {
@@ -260,14 +272,17 @@ static void draw_slider(const Canvas *c, Control *control, State state) {
     const Style    *style = c->style;
     Box             track = slider_track(control), body = control_body(control);
     float           done  = track.width * slider_place(control);
-    uint32_t        color = state.is_enabled ? style->accent : style->disabled;
+    uint32_t        color = value_color(c, control, state);
     draw_title(c, control, state);
     if (body.y > control->box.y && control->kind == CONTROL_SLIDER) {
         wchar_t buffer[32];
         draw_text(c, FONT_BODY, slider_text(control, buffer),
                   (Box){ control->box.x, control->box.y, control->box.width, c->ui->line }, AT_END, style->dim);
     }
-    surface_fill(c->surface, track, track.height / 2, style->is_contrast ? style->background : style->mark);
+    surface_fill(c->surface, track, track.height / 2,
+                 style->is_contrast   ? style->background
+                 : control->has_color ? rest_color(c)
+                                      : style->mark);
     if (style->is_contrast) {
         surface_outline(c->surface, track, track.height / 2, 1, style->mark);
     }
@@ -279,6 +294,48 @@ static void draw_slider(const Canvas *c, Control *control, State state) {
         surface_fill(c->surface, shrink(thumb, state.is_hot ? 4 : 5), SIZE / 2, color);
         draw_focus(c, state, shrink(body, 4), RADIUS);
     }
+}
+
+static void draw_graph(const Canvas *c, const Control *control, State state) {
+    constexpr float  LINE = 1.5f, GAP = 2;
+    constexpr size_t MOST = 1000;
+    Point            points[MOST];
+    size_t           count = control->value_count, room = control->value_max;
+    float            most  = (float)control->most;
+    uint32_t         color = value_color(c, control, state);
+    Box              box   = control->box;
+    for (size_t i = 0; i < count && control->most == 0; i++) {
+        most = control->values[i] > most ? control->values[i] : most;
+    }
+    surface_clip(c->surface, box);
+    float bottom = box.y + box.height, height = box.height - LINE;
+    float step = control->has_bars ? (box.width + GAP) / (float)room : box.width / (float)(room - 1);
+    for (size_t i = 0; i < count; i++) {
+        float part = most > 0 ? control->values[i] / most : 0;
+        float y    = bottom - LINE / 2 - height * (part < 1 ? part : 1);
+        points[i]  = (Point){ box.x + step * (float)(room - count + i), y };
+    }
+    for (size_t i = 0; i < count && control->has_bars; i++) {
+        Box bar = { points[i].x, box.y, step - GAP, box.height };
+        surface_fill(c->surface, bar, 2, rest_color(c));
+        bar.y      = points[i].y - LINE / 2;
+        bar.height = bottom - bar.y;
+        surface_fill(c->surface, bar, 2, color);
+    }
+    if (!control->has_bars) {
+        surface_fill(c->surface, (Box){ box.x, bottom - 1, box.width, 1 }, 0, rest_color(c));
+        surface_curve(c->surface, points, count, bottom, LINE, color, with_opacity(color, 0.2f));
+    }
+    surface_unclip(c->surface);
+}
+
+static void draw_ring(const Canvas *c, Control *control, State state) {
+    Box   box  = control->box;
+    float size = box.width < box.height ? box.width : box.height, thickness = size / 12;
+    Box   ring = { box.x + (box.width - size) / 2, box.y + (box.height - size) / 2, size, size };
+    surface_arc(c->surface, ring, 1, thickness, rest_color(c));
+    surface_arc(c->surface, ring, slider_place(control), thickness, value_color(c, control, state));
+    draw_layout(c, control_label(control, size), ring, AT_CENTER, text_color(c, state));
 }
 
 static void draw_edit(const Canvas *c, Control *control, State state) {
@@ -433,9 +490,16 @@ static void draw_control(const Canvas *c, Control *control) {
             break;
         case CONTROL_LABEL:
             surface_layout(c->surface, control_label(control, control->box.width), control->box.x, control->box.y,
-                           !state.is_enabled                   ? c->style->disabled
-                           : control->label_style == LABEL_DIM ? c->style->dim
-                                                               : c->style->text);
+                           !state.is_enabled                              ? c->style->disabled
+                           : control->has_color && !c->style->is_contrast ? control->color
+                           : control->label_style == LABEL_DIM            ? c->style->dim
+                                                                          : c->style->text);
+            break;
+        case CONTROL_GRAPH:
+            draw_graph(c, control, state);
+            break;
+        case CONTROL_RING:
+            draw_ring(c, control, state);
             break;
         case CONTROL_BUTTON:
             draw_button(c, control, state);

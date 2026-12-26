@@ -108,6 +108,39 @@ static CallStatus refuse(Control *control, CallStatus status) {
     return status;
 }
 
+static bool read_color(Call *call, Control *control, const Value *value) {
+    control->has_color = value->kind == VALUE_TEXT;
+    if (control->has_color && !color_read(value->text, &control->color)) {
+        call_misuse(call, "%s", COLOR_REASON);
+        return false;
+    }
+    return true;
+}
+
+static bool read_align(Call *call, Control *control, const Value *value) {
+    static const char *const ALIGNS[] = { [ALIGN_LEFT] = "left", [ALIGN_CENTER] = "center", [ALIGN_RIGHT] = "right" };
+    for (int i = 0; i <= ALIGN_RIGHT && value->kind == VALUE_TEXT; i++) {
+        if (text_equals(value->text, ALIGNS[i])) {
+            control->align = (TextAlign)i;
+            return true;
+        }
+    }
+    if (value->kind == VALUE_TEXT) {
+        call_misuse(call, "align must be 'left', 'center' or 'right'");
+    }
+    return value->kind != VALUE_TEXT;
+}
+
+static bool read_text_size(Call *call, Control *control, const Value *value) {
+    constexpr double MOST = 500;
+    if (value->kind == VALUE_NUMBER && !(value->number >= 1 && value->number <= MOST)) {
+        call_misuse(call, "size must be from 1 to %.0f", MOST);
+        return false;
+    }
+    control->text_size = value->kind == VALUE_NUMBER ? (float)value->number : 0;
+    return true;
+}
+
 // ---- Groups
 
 static bool add_all(Call *call, Control *group, const Value *children) {
@@ -200,7 +233,7 @@ static CallStatus ui_tabs(Call *call) {
 // ---- Simple controls
 
 static CallStatus ui_label(Call *call) {
-    enum { TEXT, STYLE, OWN };
+    enum { TEXT, STYLE, SIZE, COLOR, ALIGN, OWN };
     static const char *const STYLES[] = {
         [LABEL_PLAIN] = "plain", [LABEL_DIM] = "dim", [LABEL_STRONG] = "strong", [LABEL_TITLE] = "title"
     };
@@ -218,6 +251,10 @@ static CallStatus ui_label(Call *call) {
             return refuse(label, call_misuse(call, "style must be 'plain', 'dim', 'strong' or 'title'"));
         }
         label->label_style = (LabelStyle)style;
+    }
+    if (!read_text_size(call, label, &fields[SIZE]) || !read_color(call, label, &fields[COLOR]) ||
+        !read_align(call, label, &fields[ALIGN])) {
+        return refuse(label, CALL_MISUSE);
     }
     return finish(call, label, set_text(label, &label->text, &fields[TEXT]));
 }
@@ -291,17 +328,82 @@ static CallStatus ui_slider(Call *call) {
 }
 
 static CallStatus ui_progress(Call *call) {
-    enum { LABEL, VALUE, OWN };
+    enum { LABEL, VALUE, COLOR, OWN };
     const Value *fields   = call->arguments[0].list.items;
     Control     *progress = begin(call, CONTROL_PROGRESS, fields + OWN);
     if (progress == nullptr) {
         return CALL_MISUSE;
     }
     const Value range[4] = { fields[VALUE] };
-    if (!read_range(call, progress, range)) {
+    if (!read_range(call, progress, range) || !read_color(call, progress, &fields[COLOR])) {
         return refuse(progress, CALL_MISUSE);
     }
     return finish(call, progress, set_text(progress, &progress->text, &fields[LABEL]));
+}
+
+static CallStatus ui_ring(Call *call) {
+    enum { LABEL, TEXT, VALUE, SIZE, COLOR, OWN };
+    static const Value NOTHING[OWN + MENU + 1] = {};
+    const Value       *fields = call->arguments[0].kind == VALUE_RECORD ? call->arguments[0].list.items : NOTHING;
+    Control           *ring   = begin(call, CONTROL_RING, fields + OWN);
+    if (ring == nullptr) {
+        return CALL_MISUSE;
+    }
+    const Value range[4] = { fields[VALUE] };
+    if (!read_range(call, ring, range) || !read_text_size(call, ring, &fields[SIZE]) ||
+        !read_color(call, ring, &fields[COLOR])) {
+        return refuse(ring, CALL_MISUSE);
+    }
+    return finish(call, ring,
+                  set_text(ring, &ring->text, &fields[TEXT]) && set_text(ring, &ring->hint, &fields[LABEL]));
+}
+
+// ---- Graphs
+
+static bool are_finite(Call *call, const Value *values, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (!isfinite(values[i].number)) {
+            call_misuse(call, "a value must be finite");
+            return false;
+        }
+    }
+    return true;
+}
+
+static void push_all(Control *graph, const Value *values, size_t count) {
+    size_t first = count > graph->value_max ? count - graph->value_max : 0;
+    for (size_t i = first; i < count; i++) {
+        control_push(graph, values[i].number);
+    }
+}
+
+static CallStatus ui_graph(Call *call) {
+    enum { LABEL, VALUES, COUNT, MAX, BARS, COLOR, OWN };
+    constexpr int64_t  USUAL = 60, MOST = 1000;
+    static const Value NOTHING[OWN + MENU + 1] = {};
+    const Value       *fields = call->arguments[0].kind == VALUE_RECORD ? call->arguments[0].list.items : NOTHING;
+    int64_t            count  = fields[COUNT].kind == VALUE_INTEGER ? fields[COUNT].integer : USUAL;
+    const Value       *values = &fields[VALUES];
+    Control           *graph  = begin(call, CONTROL_GRAPH, fields + OWN);
+    if (graph == nullptr) {
+        return CALL_MISUSE;
+    }
+    if (count < 2 || count > MOST) {
+        return refuse(graph, call_misuse(call, "count must be from 2 to %lld", (long long)MOST));
+    }
+    graph->most = fields[MAX].kind == VALUE_NUMBER ? fields[MAX].number : 0;
+    if (fields[MAX].kind == VALUE_NUMBER && !(graph->most > 0 && graph->most <= 1e30)) {
+        return refuse(graph, call_misuse(call, "max must be more than 0"));
+    }
+    if (!read_color(call, graph, &fields[COLOR]) || !are_finite(call, values->list.items, values->list.count)) {
+        return refuse(graph, CALL_MISUSE);
+    }
+    graph->has_bars = is_true(&fields[BARS]);
+    if (!control_create_values(graph, (size_t)count)) {
+        return finish(call, graph, false);
+    }
+    push_all(graph, values->list.items, values->list.count);
+    return finish(call, graph, set_text(graph, &graph->text, &fields[LABEL]));
 }
 
 // ---- Texts
@@ -463,7 +565,8 @@ static const char *const KIND_NAMES[] = {
     [CONTROL_CHECK] = "check",       [CONTROL_CHOICE] = "choice", [CONTROL_SLIDER] = "slider",
     [CONTROL_PROGRESS] = "progress", [CONTROL_INPUT] = "input",   [CONTROL_EDITOR] = "editor",
     [CONTROL_LIST] = "list",         [CONTROL_TABLE] = "table",   [CONTROL_TABS] = "tabs",
-    [CONTROL_MENU] = "menu",         [CONTROL_CANVAS] = "canvas",
+    [CONTROL_MENU] = "menu",         [CONTROL_CANVAS] = "canvas", [CONTROL_GRAPH] = "graph",
+    [CONTROL_RING] = "ring",
 };
 
 static Control *self(const Call *call) {
@@ -518,9 +621,53 @@ static CallStatus control_set_text(Call *call) {
     return CALL_OK;
 }
 
+static bool has_value(const Control *control) {
+    return control->kind == CONTROL_SLIDER || control->kind == CONTROL_PROGRESS || control->kind == CONTROL_RING;
+}
+
+static CallStatus control_push_value(Call *call) {
+    if (self(call)->kind != CONTROL_GRAPH) {
+        return lacks(call, "values");
+    }
+    if (!are_finite(call, &call->arguments[1], 1)) {
+        return CALL_MISUSE;
+    }
+    control_push(self(call), call->arguments[1].number);
+    control_changed(self(call), false);
+    return CALL_OK;
+}
+
+static CallStatus control_set_values(Call *call) {
+    Control     *graph  = self(call);
+    const Value *values = &call->arguments[1];
+    if (graph->kind != CONTROL_GRAPH) {
+        return lacks(call, "values");
+    }
+    if (!are_finite(call, values->list.items, values->list.count)) {
+        return CALL_MISUSE;
+    }
+    graph->value_count = 0;
+    graph->value       = 0;
+    push_all(graph, values->list.items, values->list.count);
+    control_changed(graph, false);
+    return CALL_OK;
+}
+
+static CallStatus control_set_color(Call *call) {
+    Control *control = self(call);
+    if (control->kind != CONTROL_LABEL && control->kind != CONTROL_PROGRESS && control->kind < CONTROL_GRAPH) {
+        return lacks(call, "color");
+    }
+    if (!read_color(call, control, &call->arguments[1])) {
+        return CALL_MISUSE;
+    }
+    control_changed(control, false);
+    return CALL_OK;
+}
+
 static CallStatus control_value(Call *call) {
     const Control *control = self(call);
-    if (control->kind != CONTROL_SLIDER && control->kind != CONTROL_PROGRESS) {
+    if (!has_value(control) && control->kind != CONTROL_GRAPH) {
         return lacks(call, "value");
     }
     call->result = value_number(control->value);
@@ -529,7 +676,7 @@ static CallStatus control_value(Call *call) {
 
 static CallStatus control_set_number(Call *call) {
     Control *control = self(call);
-    if (control->kind != CONTROL_SLIDER && control->kind != CONTROL_PROGRESS) {
+    if (!has_value(control)) {
         return lacks(call, "value");
     }
     if (isnan(call->arguments[1].number)) {
@@ -710,7 +857,7 @@ static CallStatus control_set_hidden(Call *call) {
 static CallStatus control_focus(Call *call) {
     Control *control = self(call);
     Window  *window  = control_window(control);
-    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS ||
+    if (control->kind <= CONTROL_LABEL || control->kind == CONTROL_PROGRESS || control->kind >= CONTROL_GRAPH ||
         (control->canvas != nullptr && !canvas_takes_focus(control))) {
         return call_misuse(call, "a %s cannot be used with the keyboard", KIND_NAMES[control->kind]);
     }
@@ -835,8 +982,10 @@ static const RecordType RECORDS[] = {
       "window. `items` open next to it." },
     { "GroupOptions", "gap?: number, padding?: number, scroll?: boolean, " COMMON,
       "`gap` is between the controls, 12 if not given, `padding` around all of them." },
-    { "LabelOptions", "text: string, style?: string, " COMMON,
-      "`style` is \"plain\", \"dim\", \"strong\" or \"title\"." },
+    { "LabelOptions", "text: string, style?: string, size?: number, color?: string, align?: string, " COMMON,
+      "`style` is \"plain\", \"dim\", \"strong\" or \"title\". `size` is for the text, which has 14 otherwise. `align` "
+      "is "
+      "\"left\", \"center\" or \"right\". A contrast theme of Windows decides all colors by itself." },
     { "ButtonOptions", "text: string, on_click?: function, default?: boolean, cancel?: boolean, " COMMON,
       "Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`." },
     { "SwitchOptions", "text: string, on?: boolean, on_change?: function, " COMMON,
@@ -844,7 +993,16 @@ static const RecordType RECORDS[] = {
     { "SliderOptions",
       "label?: string, value?: number, min?: number, max?: number, step?: number, on_change?: function, " COMMON,
       "From 0 to 1 if not given. `on_change` gets the value." },
-    { "ProgressOptions", "label?: string, value?: number, " COMMON, "`value` is from 0 to 1." },
+    { "ProgressOptions", "label?: string, value?: number, color?: string, " COMMON, "`value` is from 0 to 1." },
+    { "RingOptions", "label?: string, text?: string, value?: number, size?: number, color?: string, " COMMON,
+      "`value` is from 0 to 1. `text` is in the middle, in letters of this `size`, and `label` tells blind users what "
+      "it "
+      "is about. 72 by 72 if nothing else is said." },
+    { "GraphOptions",
+      "label?: string, values?: number[], count?: integer, max?: number, bars?: boolean, color?: string, " COMMON,
+      "It has room for `count` values, 60 if nothing else is said. `max` is the value at the top. Without it, the "
+      "largest "
+      "one that is shown is there. `label` tells blind users what it is about." },
     { "InputOptions",
       "label?: string, text?: string, hint?: string, password?: boolean, on_change?: function, on_submit?: "
       "function, " COMMON,
@@ -906,6 +1064,9 @@ static const Function FUNCTIONS[] = {
     { "check", ui_check, "options: SwitchOptions", "Control", nullptr, "A check box, for one of several choices." },
     { "slider", ui_slider, "options: SliderOptions", "Control", nullptr, "A number between two others." },
     { "progress", ui_progress, "options: ProgressOptions", "Control", nullptr, "How much of something is done." },
+    { "ring", ui_ring, "options?: RingOptions", "Control", nullptr, "How much of something is used, as a ring." },
+    { "graph", ui_graph, "options?: GraphOptions", "Control", nullptr,
+      "The last values of something, from the left to the right. As a line, or with `bars` as bars." },
     { "input", ui_input, "options: InputOptions", "Control", nullptr, "One line of text from the user." },
     { "editor", ui_editor, "options: EditorOptions", "Control", nullptr, "Many lines of text from the user." },
     { "choice", ui_choice, "options: ChoiceOptions", "Control", nullptr,
@@ -922,9 +1083,16 @@ static const Function FUNCTIONS[] = {
       "Gives what the user has written, or the text or label of any other control." },
     { "Control:set_text", control_set_text, "text: string", "", nullptr,
       "Replaces the text. Like the other functions that change a control, it does not call `on_change`." },
-    { "Control:value", control_value, "", "number", nullptr, "Gives the value of a slider or progress." },
+    { "Control:value", control_value, "", "number", nullptr,
+      "Gives the value of a slider, progress or ring, or the "
+      "last one of a graph." },
     { "Control:set_value", control_set_number, "value: number", "", nullptr,
-      "Moves a slider or progress. The value is limited to what is possible." },
+      "Moves a slider, progress or ring. The value is limited to what is possible." },
+    { "Control:push", control_push_value, "value: number", "", nullptr,
+      "Adds a value at the right end of a graph. The oldest one goes when there is no room." },
+    { "Control:set_values", control_set_values, "values: number[]", "", nullptr, "Replaces the values of a graph." },
+    { "Control:set_color", control_set_color, "color?: string", "", nullptr,
+      "Changes the color of a label, progress, ring or graph. Without one, it is that of the theme." },
     { "Control:is_on", control_is_on, "", "boolean", nullptr, "Whether a switch or check is on." },
     { "Control:set_on", control_set_on, "on: boolean", "", nullptr, "Turns a switch or check on or off." },
     { "Control:selected", control_selected, "", "integer?", nullptr,

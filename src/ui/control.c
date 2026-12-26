@@ -1,5 +1,6 @@
 #include "ui/canvas.h"
 
+#include <float.h>
 #include <objbase.h>
 #include <stdlib.h>
 
@@ -164,6 +165,7 @@ void control_release(Control *control) {
     edit_free(&control->edit);
     layout_destroy(control->label);
     layout_destroy(control->content);
+    app_free(app, control->values, control->value_max * sizeof(float));
     app_free(app, control, sizeof(*control));
 }
 
@@ -256,6 +258,21 @@ Control *control_next(const Control *root, const Control *control) {
 size_t control_rows(const Control *control) {
     size_t width = control->kind == CONTROL_TABLE ? control->titles.count : 1;
     return width > 0 ? control->items.count / width : 0;
+}
+
+bool control_create_values(Control *graph, size_t max) {
+    graph->values    = app_allocate(graph->ui->app, max * sizeof(float));
+    graph->value_max = graph->values != nullptr ? max : 0;
+    return graph->values != nullptr;
+}
+
+void control_push(Control *graph, double value) {
+    if (graph->value_count == graph->value_max) {
+        graph->value_count--;
+        memmove(graph->values, graph->values + 1, graph->value_count * sizeof(float));
+    }
+    graph->values[graph->value_count++] = value < 0 ? 0 : value > FLT_MAX ? FLT_MAX : (float)value;
+    graph->value                        = value;
 }
 
 void control_changed(Control *control, bool needs_layout) {

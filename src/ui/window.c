@@ -8,7 +8,7 @@
 
 constexpr UINT    WM_ACCESS      = WM_APP + 1; // From a screen reader, see accessible.h
 constexpr wchar_t WINDOW_CLASS[] = L"LunetteWindow";
-constexpr float   FONT_SIZE = 14, WIDTH_LEAST = 280, WIDTH_MOST = 900;
+constexpr float   WIDTH_LEAST = 280, WIDTH_MOST = 900;
 constexpr int     BLINKS_MOST      = 40;
 constexpr UINT    TURN_MS          = 10;
 constexpr DWORD   DARK_TITLE       = 20; // DWMWA_USE_IMMERSIVE_DARK_MODE

@@ -91,9 +91,12 @@ static void list_control(const Window *window, Control *control, AccessibleParts
         [CONTROL_CHECK] = PART_CHECK,       [CONTROL_CHOICE] = PART_CHOICE, [CONTROL_SLIDER] = PART_SLIDER,
         [CONTROL_PROGRESS] = PART_PROGRESS, [CONTROL_INPUT] = PART_EDIT,    [CONTROL_EDITOR] = PART_EDIT,
         [CONTROL_LIST] = PART_LIST,         [CONTROL_TABLE] = PART_LIST,    [CONTROL_TABS] = PART_TABS,
-        [CONTROL_MENU] = PART_MENU,         [CONTROL_CANVAS] = PART_IMAGE,
+        [CONTROL_MENU] = PART_MENU,         [CONTROL_CANVAS] = PART_IMAGE,  [CONTROL_GRAPH] = PART_IMAGE,
+        [CONTROL_RING] = PART_PROGRESS,
     };
-    bool needs_name = control->kind == CONTROL_LABEL || control->kind == CONTROL_CANVAS;
+    bool needs_name =
+        control->kind == CONTROL_LABEL || control->kind == CONTROL_CANVAS || control->kind == CONTROL_GRAPH;
+    bool is_hint_first = control->kind == CONTROL_RING && control->hint.length > 0;
     if (control->kind < CONTROL_LABEL || (needs_name && control->text.length == 0)) {
         return;
     }
@@ -109,7 +112,7 @@ static void list_control(const Window *window, Control *control, AccessibleParts
                                   .most        = control->most,
                                   .step        = control->step,
                                   .rect        = to_pixels(window, control_view(control)),
-                                  .name        = control->text.length > 0 ? control->text : control->hint };
+                                  .name        = control->text.length > 0 && !is_hint_first ? control->text : control->hint };
     if (control->kind == CONTROL_CHOICE && control->selected > 0) {
         part.text = strings_at(&control->items, control->selected - 1);
     } else if (part.kind == PART_EDIT && !control->is_password) {

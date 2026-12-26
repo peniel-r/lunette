@@ -72,9 +72,13 @@ typedef enum {
     CONTROL_TABS, // Has a column for each page
     CONTROL_MENU, // In the bar at the top of a window
     CONTROL_CANVAS,
+    CONTROL_GRAPH,
+    CONTROL_RING, // Its `text` is in the middle, and `hint` says what it is about
 } ControlKind;
 
 typedef enum { LABEL_PLAIN, LABEL_DIM, LABEL_STRONG, LABEL_TITLE } LabelStyle;
+
+constexpr float FONT_SIZE = 14;
 
 typedef struct {
     float width; // 0: a share of what is left
@@ -100,13 +104,20 @@ struct Control {
     LabelStyle  label_style;
     Callback    on_change, on_use;        // on_use: a click, Enter or a double click
     bool        is_on;                    // Of a switch or a check box
-    double      value, least, most, step; // Of a slider or a progress bar
+    double      value, least, most, step; // Of a slider, a progress bar or a ring. `most` of a graph, 0: as needed
     size_t      selected;                 // Starts at 1. 0: none
     Strings     items;                    // Of a choice, a list or tabs. Of a table all cells, row by row
     Strings     titles;                   // Of the columns of a table
     Column     *columns;
     Edit        edit;
     CanvasView *canvas;
+    float       text_size; // Of a label or a ring. 0: the usual one
+    TextAlign   align;     // Of a label
+    bool        has_color; // Of a label, or of what shows a value
+    uint32_t    color;
+    float      *values; // Of a graph, the newest one at the end
+    size_t      value_count, value_max;
+    bool        has_bars;
     Menu       *menu; // Of the right button of the mouse, or that opens from the bar
 
     // Where it is, set by layout.c
@@ -178,6 +189,9 @@ Control *control_after(const Control *root,
 Control *control_next(const Control *root, const Control *control); // Also those that are hidden
 size_t   control_rows(const Control *control);                      // Of a list or a table
 void     control_changed(Control *control, bool needs_layout);      // Draws it again soon
+// Of a graph: room for this many. False without memory
+[[nodiscard]] bool control_create_values(Control *graph, size_t max);
+void               control_push(Control *graph, double value); // The oldest one goes when there is no room
 
 // ---- layout.c
 

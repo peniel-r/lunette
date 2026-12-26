@@ -830,6 +830,14 @@ A number between two others.
 
 How much of something is done.
 
+### `ui.ring(options?: RingOptions)` → `Control`
+
+How much of something is used, as a ring.
+
+### `ui.graph(options?: GraphOptions)` → `Control`
+
+The last values of something, from the left to the right. As a line, or with `bars` as bars.
+
 ### `ui.input(options: InputOptions)` → `Control`
 
 One line of text from the user.
@@ -864,11 +872,23 @@ Replaces the text. Like the other functions that change a control, it does not c
 
 ### `Control:value()` → `number`
 
-Gives the value of a slider or progress.
+Gives the value of a slider, progress or ring, or the last one of a graph.
 
 ### `Control:set_value(value: number)`
 
-Moves a slider or progress. The value is limited to what is possible.
+Moves a slider, progress or ring. The value is limited to what is possible.
+
+### `Control:push(value: number)`
+
+Adds a value at the right end of a graph. The oldest one goes when there is no room.
+
+### `Control:set_values(values: number[])`
+
+Replaces the values of a graph.
+
+### `Control:set_color(color?: string)`
+
+Changes the color of a label, progress, ring or graph. Without one, it is that of the theme.
 
 ### `Control:is_on()` → `boolean`
 
@@ -993,10 +1013,13 @@ Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and
 
 ### LabelOptions
 
-`style` is "plain", "dim", "strong" or "title".
+`style` is "plain", "dim", "strong" or "title". `size` is for the text, which has 14 otherwise. `align` is "left", "center" or "right". A contrast theme of Windows decides all colors by itself.
 
 - `text: string`
 - `style?: string`
+- `size?: number`
+- `color?: string`
+- `align?: string`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`
@@ -1056,6 +1079,40 @@ From 0 to 1 if not given. `on_change` gets the value.
 
 - `label?: string`
 - `value?: number`
+- `color?: string`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### RingOptions
+
+`value` is from 0 to 1. `text` is in the middle, in letters of this `size`, and `label` tells blind users what it is about. 72 by 72 if nothing else is said.
+
+- `label?: string`
+- `text?: string`
+- `value?: number`
+- `size?: number`
+- `color?: string`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### GraphOptions
+
+It has room for `count` values, 60 if nothing else is said. `max` is the value at the top. Without it, the largest one that is shown is there. `label` tells blind users what it is about.
+
+- `label?: string`
+- `values?: number[]`
+- `count?: integer`
+- `max?: number`
+- `bars?: boolean`
+- `color?: string`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`

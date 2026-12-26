@@ -1073,10 +1073,13 @@ function Window:close() end
 ---@field hidden? boolean
 ---@field menu? MenuItem[]
 
----`style` is "plain", "dim", "strong" or "title".
+---`style` is "plain", "dim", "strong" or "title". `size` is for the text, which has 14 otherwise. `align` is "left", "center" or "right". A contrast theme of Windows decides all colors by itself.
 ---@class LabelOptions
 ---@field text string
 ---@field style? string
+---@field size? number
+---@field color? string
+---@field align? string
 ---@field width? number
 ---@field height? number
 ---@field grow? boolean
@@ -1128,6 +1131,36 @@ function Window:close() end
 ---@class ProgressOptions
 ---@field label? string
 ---@field value? number
+---@field color? string
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`value` is from 0 to 1. `text` is in the middle, in letters of this `size`, and `label` tells blind users what it is about. 72 by 72 if nothing else is said.
+---@class RingOptions
+---@field label? string
+---@field text? string
+---@field value? number
+---@field size? number
+---@field color? string
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---It has room for `count` values, 60 if nothing else is said. `max` is the value at the top. Without it, the largest one that is shown is there. `label` tells blind users what it is about.
+---@class GraphOptions
+---@field label? string
+---@field values? number[]
+---@field count? integer
+---@field max? number
+---@field bars? boolean
+---@field color? string
 ---@field width? number
 ---@field height? number
 ---@field grow? boolean
@@ -1342,6 +1375,16 @@ function ui.slider(options) end
 ---@return Control
 function ui.progress(options) end
 
+---How much of something is used, as a ring.
+---@param options? RingOptions
+---@return Control
+function ui.ring(options) end
+
+---The last values of something, from the left to the right. As a line, or with `bars` as bars.
+---@param options? GraphOptions
+---@return Control
+function ui.graph(options) end
+
 ---One line of text from the user.
 ---@param options InputOptions
 ---@return Control
@@ -1380,13 +1423,25 @@ function Control:text() end
 ---@param text string
 function Control:set_text(text) end
 
----Gives the value of a slider or progress.
+---Gives the value of a slider, progress or ring, or the last one of a graph.
 ---@return number
 function Control:value() end
 
----Moves a slider or progress. The value is limited to what is possible.
+---Moves a slider, progress or ring. The value is limited to what is possible.
 ---@param value number
 function Control:set_value(value) end
+
+---Adds a value at the right end of a graph. The oldest one goes when there is no room.
+---@param value number
+function Control:push(value) end
+
+---Replaces the values of a graph.
+---@param values number[]
+function Control:set_values(values) end
+
+---Changes the color of a label, progress, ring or graph. Without one, it is that of the theme.
+---@param color? string
+function Control:set_color(color) end
 
 ---Whether a switch or check is on.
 ---@return boolean

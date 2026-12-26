@@ -337,6 +337,50 @@ static const Script SCRIPTS[] = {
       "same(test.windows(), 2) a:close() wait() same(b:is_open(), true) b:close()",
       nullptr },
 
+    { "a label of another size, at the right",
+      "local w = open({ ui.label { text = 'small' }, ui.label { text = 'large', size = 40, align = 'right' }, "
+      "ui.label { text = 'red', color = '#ff000080', style = 'strong' } }, { width = 300 })\n"
+      "assert(test.box('large')[4] > 2 * test.box('small')[4], test.box('large')[4]) same(test.box('large')[3], 268)\n"
+      "w:close()",
+      nullptr },
+    { "a graph keeps the last values",
+      "local g = ui.graph { count = 3, values = { 1, 2 }, label = 'g' } local w = open { g } same(g:value(), 2)\n"
+      "for i = 1, 5 do g:push(i) end same(g:value(), 5) wait() g:set_values { 7, 8, 9, 10 } same(g:value(), 10)\n"
+      "g:set_values {} same(g:value(), 0) wait() w:close()",
+      nullptr },
+    { "graphs and rings have a size",
+      "local w = open({ ui.row { ui.ring { value = 0.5, text = 'half' }, ui.graph { grow = true, height = 50, bars = "
+      "true, values = { 0, 1, -1, 1e300 } } } }, { width = 300 })\n"
+      "local r, g = test.box '#18', test.box '#17' same(r[3], 72) same(r[4], 72) same(g[3], 268 - 72 - 12) same(g[4], "
+      "50) "
+      "w:close()",
+      nullptr },
+    { "what shows a value has a color",
+      "for _, c in ipairs { ui.graph {}, ui.ring {}, ui.progress {}, ui.label { text = 'a' } } do\n"
+      "local w = open { c } c:set_color('#ff0000') wait() c:set_color() wait() w:close() end",
+      nullptr },
+    { "a ring from nothing to all",
+      "local r = ui.ring { label = 'disk' } local w = open { r } same(r:value(), 0)\n"
+      "for _, v in ipairs { 0, 1e-9, 0.25, 0.5, 0.75, 1 - 1e-9, 1, 2, -1 } do r:set_value(v) r:set_text(v .. '') "
+      "wait() "
+      "end same(r:value(), 0) w:close()",
+      nullptr },
+    { "they do not take the keyboard",
+      "local w = open { ui.graph {}, ui.ring {}, ui.input { label = 'a' } } same(test.focus(), 'a') w:close()",
+      nullptr },
+    { "a graph of what is no number", "ui.graph { values = { 0 / 0 } }", "a value must be finite" },
+    { "nor later", "ui.graph {}:push(math.huge)", "a value must be finite" },
+    { "a graph of one value", "ui.graph { count = 1 }", "count must be from 2 to 1000" },
+    { "a graph up to nothing", "ui.graph { max = 0 }", "max must be more than 0" },
+    { "a wrong color of a label", "ui.label { text = 'a', color = 'red' }", "a color is like" },
+    { "a wrong color later", "ui.graph {}:set_color('red')", "a color is like" },
+    { "a button has no color", "ui.button { text = 'a' }:set_color('#ff0000')", "a button has no color" },
+    { "a list has no values", "ui.list { items = {} }:push(1)", "a list has no values" },
+    { "a wrong place of a text", "ui.label { text = 'a', align = 'middle' }",
+      "align must be 'left', 'center' or 'right'" },
+    { "a wrong size of a text", "ui.label { text = 'a', size = 0.5 }", "size must be from 1 to 500" },
+    { "the keyboard cannot go to a graph", "ui.graph {}:focus()", "a graph cannot be used with the keyboard" },
+
     { "anything at random",
       "math.randomseed(7) local function pick(t) return t[math.random(#t)] end local n = 0 local function f() n = n + "
       "1 end\n"
@@ -351,6 +395,8 @@ static const Script SCRIPTS[] = {
       "end,\n"
       "function() return ui.table { columns = { { title = 'A' }, { title = 'B' } }, rows = { { 'x' }, { 'y', 'z' } }, "
       "on_change = f } end,\n"
+      "function() return ui.graph { values = { 1, 5, 2 }, grow = true } end, function() return ui.ring { value = 0.3, "
+      "text = 'r' } end,\n"
       "function() return ui.tabs { pages = { { title = '1', controls = { ui.input {} } }, { title = '2', controls = { "
       "ui.list { items = {} } } } } } end }\n"
       "local w = open({ ui.input { label = 'first' }, g }, { width = 300, height = 400 })\n"

@@ -7,7 +7,8 @@ static const char CODE[] =
     "local log = {} local function note(name) return function(v) log[#log + 1] = name .. tostring(v) end end\n"
     "local name = ui.input { label = 'Name', text = 'Ada ä', on_change = note 'name' }\n"
     "window = ui.window({ title = 'Test', menus = { { text = 'File', items = { { text = 'x' } } } } }, {\n"
-    "ui.label { text = 'Hello' }, ui.canvas { label = 'Shapes', height = 20 }, ui.canvas { height = 20 }, name, "
+    "ui.label { text = 'Hello' }, ui.canvas { label = 'Shapes', height = 20 }, ui.graph { label = 'Load', height = 20 "
+    "}, ui.ring { label = 'Disk', text = '62%', value = 0.62 }, ui.canvas { height = 20 }, name, "
     "ui.input { label = 'Secret', text = 'xyz', password = true },\n"
     "ui.switch { text = 'Sound', on = true, on_change = note 'sound' }, ui.slider { label = 'Volume', min = 10, max = "
     "20, value = 12, on_change = note 'volume' },\n"
@@ -156,6 +157,15 @@ static void check_rest(IUIAutomationElement *root) {
     IUIAutomationElement *shapes       = find(root, L"Shapes", UIA_ImageControlTypeId);
     check(shapes != nullptr, "a canvas is a picture with a name", "it is not there");
     release(shapes);
+    IUIAutomationElement           *load = find(root, L"Load", UIA_ImageControlTypeId);
+    IUIAutomationElement           *disk = find(root, L"Disk", UIA_ProgressBarControlTypeId);
+    IUIAutomationRangeValuePattern *full = pattern(disk, UIA_RangeValuePatternId, &RANGE);
+    double                          used = 0;
+    check(full != nullptr && SUCCEEDED(full->lpVtbl->get_CurrentValue(full, &used)) && used == 0.62,
+          "a ring has a value", "it has none");
+    release(full);
+    release(disk);
+    release(load);
     BOOL is_enabled = TRUE;
     BSTR text       = nullptr;
     RECT a = {}, b = {};

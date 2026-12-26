@@ -6,6 +6,7 @@
 #include <dcomp.h>
 #include <dwrite.h>
 #include <dxgi1_2.h>
+#include <math.h>
 #include <stdlib.h>
 
 namespace {
@@ -61,6 +62,7 @@ struct Renderer {
     Com<IDWriteFactory>       write;
     Com<IDWriteTextFormat>    formats[FONT_COUNT];
     Com<IDWriteInlineObject>  ellipsis;
+    Com<ID2D1StrokeStyle>     round; // Of the ends and corners of lines
 };
 
 struct Layout {
@@ -121,6 +123,9 @@ static bool init(Renderer *r, const RendererOptions *options) {
            SUCCEEDED(DCompositionCreateDevice(r->dxgi.ptr, IID_PPV_ARGS(r->composition.out()))) &&
            SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                          reinterpret_cast<IUnknown **>(r->write.out()))) &&
+           SUCCEEDED(r->d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                           D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                                               nullptr, 0, r->round.out())) &&
            create_fonts(r, options);
 }
 
@@ -370,6 +375,66 @@ void surface_layout(Surface *surface, const Layout *layout, float x, float y, ui
         surface->renderer->brush->SetColor(color_from(color));
         surface->renderer->context->DrawTextLayout({ x, y }, layout->text.ptr, surface->renderer->brush.ptr,
                                                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+}
+
+void surface_arc(Surface *surface, Box box, float part, float thickness, uint32_t color) {
+    constexpr float        TURN = 6.2831853f, WHOLE = 0.9999f; // An arc that ends where it starts is none
+    Renderer              *r      = surface->renderer;
+    float                  radius = (box.width - thickness) / 2;
+    D2D1_POINT_2F          middle = { box.x + box.width / 2, box.y + box.height / 2 };
+    Com<ID2D1PathGeometry> path;
+    Com<ID2D1GeometrySink> sink;
+    if (part <= 0 || radius <= 0)
+        return;
+    r->brush->SetColor(color_from(color));
+    if (part >= WHOLE) {
+        r->context->DrawEllipse({ middle, radius, radius }, r->brush.ptr, thickness);
+        return;
+    }
+    if (FAILED(r->d2d->CreatePathGeometry(path.out())) || FAILED(path->Open(sink.out())))
+        return;
+    D2D1_POINT_2F end = { middle.x + radius * sinf(part * TURN), middle.y - radius * cosf(part * TURN) };
+    sink->BeginFigure({ middle.x, middle.y - radius }, D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddArc({ end,
+                   { radius, radius },
+                   0,
+                   D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                   part > 0.5f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL });
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (SUCCEEDED(sink->Close()))
+        r->context->DrawGeometry(path.ptr, r->brush.ptr, thickness, r->round.ptr);
+}
+
+// nullptr as `bottom`: only the line
+static bool create_curve(Renderer *r, const Point *points, size_t count, const float *bottom,
+                         Com<ID2D1PathGeometry> *path) {
+    Com<ID2D1GeometrySink> sink;
+    if (FAILED(r->d2d->CreatePathGeometry(path->out())) || FAILED((*path)->Open(sink.out())))
+        return false;
+    sink->BeginFigure({ points[0].x, bottom != nullptr ? *bottom : points[0].y },
+                      bottom != nullptr ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+    for (size_t i = 0; i < count; i++)
+        sink->AddLine({ points[i].x, points[i].y });
+    if (bottom != nullptr)
+        sink->AddLine({ points[count - 1].x, *bottom });
+    sink->EndFigure(bottom != nullptr ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    return SUCCEEDED(sink->Close());
+}
+
+void surface_curve(Surface *surface, const Point *points, size_t count, float bottom, float thickness, uint32_t line,
+                   uint32_t below) {
+    Renderer              *r = surface->renderer;
+    Com<ID2D1PathGeometry> path;
+    if (count < 2)
+        return;
+    if (create_curve(r, points, count, &bottom, &path)) {
+        r->brush->SetColor(color_from(below));
+        r->context->FillGeometry(path.ptr, r->brush.ptr);
+    }
+    if (create_curve(r, points, count, nullptr, &path)) {
+        r->brush->SetColor(color_from(line));
+        r->context->DrawGeometry(path.ptr, r->brush.ptr, thickness, r->round.ptr);
     }
 }
 

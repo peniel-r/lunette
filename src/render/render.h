@@ -13,6 +13,10 @@
 extern "C" {
 #endif
 
+typedef struct {
+    float x, y;
+} Point;
+
 typedef struct Renderer Renderer; // The device and the fonts, shared by all windows
 typedef struct Surface  Surface;  // What one window shows
 typedef struct Layout   Layout;   // Text with its place for each letter, so a redraw does not repeat that
@@ -80,6 +84,11 @@ void surface_fill(Surface *surface, Box box, float radius, uint32_t color);
 // Its frame, `thickness` wide, inside the same rectangle
 void surface_outline(Surface *surface, Box box, float radius, float thickness, uint32_t color);
 void surface_layout(Surface *surface, const Layout *layout, float x, float y, uint32_t color);
+// A part of a circle inside the square around it, from the top as a clock goes. `part`: 0 to 1
+void surface_arc(Surface *surface, Box box, float part, float thickness, uint32_t color);
+// A line through all points, and what is below it down to `bottom`
+void surface_curve(Surface *surface, const Point *points, size_t count, float bottom, float thickness, uint32_t line,
+                   uint32_t below);
 // Between these two, nothing is drawn outside the rectangle
 void surface_clip(Surface *surface, Box box);
 void surface_unclip(Surface *surface);
