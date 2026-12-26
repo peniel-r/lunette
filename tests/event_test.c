@@ -205,6 +205,10 @@ static const Script SCRIPTS[] = {
     { "an event ends when its function is released before it runs",
       "test.call(function() error('it ran') end) test.release() time.sleep(0.01) assert(test.ended() == 'n')",
       nullptr },
+    { "a function that is released in the turn in which it would run",
+      "test.call(function() error('it ran') end) time.sleep(0) test.release() time.sleep(0.01)\n"
+      "assert(test.ended() == 'n', 'no end')",
+      nullptr },
     { "an event ends when its function fails",
       "test.call(function() error('oh') end) time.sleep(0.01) test.release() assert(test.ended() == 'n', 'no end')",
       "oh" },

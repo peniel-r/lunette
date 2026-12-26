@@ -120,9 +120,13 @@ static Event *take(Events *events) {
     return event;
 }
 
+bool events_can_call(const Events *events, Callback callback) {
+    return events->slots[callback - 1].is_used;
+}
+
 Event *events_next(Events *events) {
     for (Event *event; (event = take(events)) != nullptr;) {
-        if (events->slots[event->call.callback - 1].is_used) {
+        if (events_can_call(events, event->call.callback)) {
             return event;
         }
         end_call(&event->call, false);

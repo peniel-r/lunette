@@ -729,7 +729,7 @@ void bind_start_events(Scheduler *scheduler) {
                          ? scheduler_start(scheduler, call->count)
                          : nullptr;
         if (task != nullptr) {
-            scheduler_on_end(task, call->ended, call->user);
+            scheduler_set_event(task, call);
         } else {
             scheduler_report(scheduler);
             if (call->ended != nullptr) {

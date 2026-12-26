@@ -52,6 +52,7 @@ void     events_keep(Events *events); // The module has all that are pending
 void     events_drop(Events *events); // Nobody has: they are released
 // The next event, which the caller frees and ends. Those whose callback was released are left out, and end here
 Event *events_next(Events *events);
+bool   events_can_call(const Events *events, Callback callback); // False: it was released
 // The next number whose function can be forgotten, and that is free afterwards. 0: none
 Callback events_forget(Events *events);
 void     events_clear(Events *events); // Ends those that wait. The objects of the app must still be there

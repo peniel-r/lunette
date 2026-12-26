@@ -25,6 +25,7 @@ struct Task {
     TaskList   *list; // That it is in
     Task       *previous, *next;
     uint64_t    turn, wait;
+    Callback    callback;               // Of the event that it handles. 0: none
     void (*ended)(void *user, bool ok); // nullptr: nobody wants to know
     void *user;
     char  what[96];
@@ -143,6 +144,11 @@ static void fail_task(Scheduler *scheduler, Task *task, TaskState state) {
 }
 
 static void run_task(Scheduler *scheduler, Task *task) {
+    if (task->state == TASK_NEW && task->callback != 0 &&
+        !events_can_call(&scheduler->app->events, task->callback)) { // By a task that ran before it in this turn
+        close_task(scheduler, task);
+        return;
+    }
     leave(task);
     bool is_main       = task == scheduler->main;
     int  failures      = scheduler->failures;
@@ -349,9 +355,10 @@ Task *scheduler_start(Scheduler *scheduler, int arguments) {
     return host_call(L, "starting a task", arguments + 2, 0) == HOST_OK ? scheduler->ready.last : nullptr;
 }
 
-void scheduler_on_end(Task *task, void (*ended)(void *user, bool ok), void *user) {
-    task->ended = ended;
-    task->user  = user;
+void scheduler_set_event(Task *task, const EventCall *call) {
+    task->callback = call->callback;
+    task->ended    = call->ended;
+    task->user     = call->user;
 }
 
 bool scheduler_turn(Scheduler *scheduler, bool wait) {
