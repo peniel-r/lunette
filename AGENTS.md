@@ -2,6 +2,8 @@
 
 Rules for anyone changing this repository, human or AI. Read [DESIGN.md](DESIGN.md) first: its rules are binding.
 
+Before changing anything the user sees, read `D:\repo\AppDesign\AGENTS.md`. Name the rule when you deviate from one.
+
 - C23 everywhere except `src/render/render.cpp`, which is C++20 without exceptions, RTTI or the standard library.
 - Names: `module_action` for functions, `PascalCase` for types, `UPPER_CASE` for constants, `g_` for globals. `constexpr` and `enum` instead of `#define`, `nullptr` instead of `NULL`.
 - Text is UTF-8. Convert to UTF-16 only where a Windows function needs it.
