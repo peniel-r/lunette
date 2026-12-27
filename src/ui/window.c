@@ -49,7 +49,9 @@ static void forget_layouts(Control *root) {
     for (Control *control = root; control != nullptr; control = control_next(root, control)) {
         layout_destroy(control->label);
         layout_destroy(control->content);
+        image_destroy(control->drawing);
         control->label = control->content = nullptr;
+        control->drawing                  = nullptr;
         control->natural                  = -1;
     }
 }
@@ -61,7 +63,7 @@ static void renew_renderer(Ui *ui) {
         surface_destroy(window->surface);
         window->surface = nullptr;
     }
-    // What is in no window has no layouts: only control_place and drawing create them
+    // What is in no window has no layouts: only control_place and drawing create them. Nor a drawing, see leave_window
     renderer_destroy(ui->renderer);
     ui->renderer = nullptr;
     create_renderer(ui);
@@ -857,6 +859,8 @@ static void leave_window(Control *root) {
         if (control->canvas != nullptr) {
             canvas_leave(control);
         }
+        image_destroy(control->drawing); // It belongs to the renderer, which may be another one in the next window
+        control->drawing = nullptr;
     }
 }
 

@@ -63,6 +63,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/ui/control.c",
     "src/ui/draw.c",
     "src/ui/edit.c",
+    "src/ui/icon.c",
     "src/ui/input.c",
     "src/ui/layout.c",
     "src/ui/menu.c",
@@ -244,7 +245,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, clay_source, sdl_library);
-    for ([_][]const u8{ "accessible", "arrange", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "arrange", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "icon", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));

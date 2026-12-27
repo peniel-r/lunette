@@ -5,6 +5,7 @@ local work, rest = ...
 local MINUTES = { work = tonumber(work) or 25, rest = tonumber(rest) or 5 }
 local COLORS = { work = "#ffb454", rest = "#5fd38d" }
 local TITLES = { work = "Focus", rest = "Break" }
+local START, PAUSE = assert(ui.load_icon("app/start.svg")), assert(ui.load_icon("app/pause.svg"))
 
 local phase, left = "work", MINUTES.work * 60 -- Seconds
 local window, running -- The task that counts, or nil
@@ -20,6 +21,7 @@ local function show()
     ring:set_color(COLORS[phase])
     title:set_text(TITLES[phase])
     button:set_text(running and "Pause" or "Start")
+    button:set_icon(running and PAUSE or START)
 end
 
 -- Two tones that fade away

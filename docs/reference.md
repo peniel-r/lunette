@@ -930,6 +930,14 @@ Text, in as many lines as it needs.
 
 A button.
 
+### `ui.icon(options: IconOptions)` → `Control`
+
+A drawing. It does nothing by itself.
+
+### `ui.load_icon(path: string)` → `Icon`, or `nil` and an error
+
+Reads an SVG file of at most 1 MB, for any number of controls. Paths and the capability `fs.read` are as in `fs`. `currentColor` in it becomes the color of the text next to it; other colors stay, but not on a `default` or disabled button and in a contrast theme, where all of it has one color. Text, `<style>`, masks, patterns and filters are not drawn, and links need `xlink:href`. A drawing that would take long, as with thousands of groups that use each other, is `invalid`. Waits.
+
 ### `ui.switch(options: SwitchOptions)` → `Control`
 
 For what is on or off, at once.
@@ -1004,7 +1012,11 @@ Replaces the values of a graph.
 
 ### `Control:set_color(color?: string)`
 
-Changes the color of a label, progress, ring or graph. Without one, it is that of the theme.
+Changes the color of a label, progress, ring, graph or icon. Without one, it is that of the theme.
+
+### `Control:set_icon(icon?: Icon)`
+
+Changes the icon of a button or an icon. Without one, there is none.
 
 ### `Control:is_on()` → `boolean`
 
@@ -1158,12 +1170,28 @@ Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and
 
 ### ButtonOptions
 
-Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
 
 - `text: string`
+- `icon?: Icon`
 - `on_click?: function`
 - `default?: boolean`
 - `cancel?: boolean`
+- `width?: number`
+- `height?: number`
+- `grow?: boolean`
+- `disabled?: boolean`
+- `hidden?: boolean`
+- `menu?: MenuItem[]`
+
+### IconOptions
+
+`size` is the width and the height, 16 if nothing else is said; icons for more than one size have a file for each. `color` replaces `currentColor` in the file, which otherwise is that of texts. `label` tells blind users what can be seen.
+
+- `icon: Icon`
+- `label?: string`
+- `size?: number`
+- `color?: string`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`

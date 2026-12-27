@@ -1,6 +1,7 @@
 #include "base/color.h"
 #include "base/wide.h"
 #include "modules/dialog.h"
+#include "modules/fs.h"
 #include "modules/modules.h"
 #include "ui/canvas.h"
 
@@ -33,9 +34,14 @@ static void drop_control(void *object) {
     control_release(object);
 }
 
+static void drop_icon(void *object) {
+    icon_release(object); // A control that shows it has it still
+}
+
 static const ObjectType        WINDOW  = { .name = "Window", .destroy = close_window, .drop = drop_window };
 static const ObjectType        CONTROL = { .name = "Control", .destroy = close_control, .drop = drop_control };
-static const ObjectType *const TYPES[] = { &CONTROL, &WINDOW, nullptr };
+static const ObjectType        ICON    = { .name = "Icon", .destroy = drop_icon };
+static const ObjectType *const TYPES[] = { &CONTROL, &ICON, &WINDOW, nullptr };
 
 // ---- Reading records
 
@@ -139,6 +145,70 @@ static bool read_text_size(Call *call, Control *control, const Value *value) {
     }
     control->text_size = value->kind == VALUE_NUMBER ? (float)value->number : 0;
     return true;
+}
+
+static void set_icon(Control *control, const Value *value) {
+    icon_release(control->icon);
+    control->icon = value->kind == VALUE_OBJECT ? value->object : nullptr;
+    if (control->icon != nullptr) {
+        icon_hold(control->icon);
+    }
+}
+
+// ---- Icons
+
+static void icon_work(Job *base) {
+    constexpr size_t FILE_MOST = 1 << 20;
+    fs_job_read((FsJob *)base, FILE_MOST);
+}
+
+// Draws it once, so that a script hears of a damaged file here and not from the user
+static CallStatus finish_icon(Job *base, Call *call) {
+    const FsJob *job = (const FsJob *)base;
+    Ui          *ui  = ui_of(call->app);
+    if (ui == nullptr || !ui_prepare(ui, &call->error)) {
+        return ui == nullptr ? call_fail(call, "no_memory", "draw", "no memory for an icon") : CALL_FAILED;
+    }
+    Icon *icon = icon_create(call->app, base->block, job->length);
+    if (icon == nullptr) {
+        return call_fail(call, "no_memory", "draw", "no memory for an icon");
+    }
+    Image *image = icon_draw(icon, ui->renderer, 0, (int)ICON_SIZE);
+    if (image == nullptr) {
+        icon_release(icon);
+        return call_fail(call, "invalid", "draw", "%s is no SVG that can be drawn in a short time", job->path.data);
+    }
+    image_destroy(image);
+    return call_return_object(call, &ICON, icon);
+}
+
+static CallStatus ui_load_icon(Call *call) {
+    FsJob *job = fs_job_create(call, sizeof(*job), call->arguments[0].text, icon_work);
+    if (job != nullptr) {
+        job->job.finish = finish_icon;
+    }
+    return job_start(call, job != nullptr ? &job->job : nullptr);
+}
+
+static CallStatus ui_icon(Call *call) {
+    enum { ICON_OF, LABEL, SIZE, COLOR, OWN };
+    constexpr double MOST   = 256;
+    const Value     *fields = call->arguments[0].list.items;
+    Control         *icon   = begin(call, CONTROL_ICON, fields + OWN);
+    if (icon == nullptr) {
+        return CALL_MISUSE;
+    }
+    if (fields[SIZE].kind == VALUE_NUMBER) {
+        if (!(fields[SIZE].number >= 1 && fields[SIZE].number <= MOST)) {
+            return refuse(icon, call_misuse(call, "size must be from 1 to %.0f", MOST));
+        }
+        icon->icon_size = (float)fields[SIZE].number;
+    }
+    if (!read_color(call, icon, &fields[COLOR])) {
+        return refuse(icon, CALL_MISUSE);
+    }
+    set_icon(icon, &fields[ICON_OF]);
+    return finish(call, icon, set_text(icon, &icon->text, &fields[LABEL]));
 }
 
 // ---- Groups
@@ -260,7 +330,7 @@ static CallStatus ui_label(Call *call) {
 }
 
 static CallStatus ui_button(Call *call) {
-    enum { TEXT, ON_CLICK, DEFAULT, CANCEL, OWN };
+    enum { TEXT, ICON_OF, ON_CLICK, DEFAULT, CANCEL, OWN };
     const Value *fields = call->arguments[0].list.items;
     Control     *button = begin(call, CONTROL_BUTTON, fields + OWN);
     if (button == nullptr) {
@@ -269,6 +339,7 @@ static CallStatus ui_button(Call *call) {
     button->on_use     = callback_of(&fields[ON_CLICK]);
     button->is_default = is_true(&fields[DEFAULT]);
     button->is_cancel  = is_true(&fields[CANCEL]);
+    set_icon(button, &fields[ICON_OF]);
     return finish(call, button, set_text(button, &button->text, &fields[TEXT]));
 }
 
@@ -566,7 +637,7 @@ static const char *const KIND_NAMES[] = {
     [CONTROL_PROGRESS] = "progress", [CONTROL_INPUT] = "input",   [CONTROL_EDITOR] = "editor",
     [CONTROL_LIST] = "list",         [CONTROL_TABLE] = "table",   [CONTROL_TABS] = "tabs",
     [CONTROL_MENU] = "menu",         [CONTROL_CANVAS] = "canvas", [CONTROL_GRAPH] = "graph",
-    [CONTROL_RING] = "ring",
+    [CONTROL_RING] = "ring",         [CONTROL_ICON] = "icon",
 };
 
 static Control *self(const Call *call) {
@@ -662,6 +733,18 @@ static CallStatus control_set_color(Call *call) {
         return CALL_MISUSE;
     }
     control_changed(control, false);
+    return CALL_OK;
+}
+
+static CallStatus control_set_icon(Call *call) {
+    Control *control = self(call);
+    if (control->kind != CONTROL_BUTTON && control->kind != CONTROL_ICON) {
+        return lacks(call, "icon");
+    }
+    set_icon(control, &call->arguments[1]);
+    image_destroy(control->drawing);
+    control->drawing = nullptr;
+    control_changed(control, control->kind == CONTROL_BUTTON);
     return CALL_OK;
 }
 
@@ -1110,8 +1193,13 @@ static const RecordType RECORDS[] = {
       "`style` is \"plain\", \"dim\", \"strong\" or \"title\". `size` is for the text, which has 14 otherwise. `align` "
       "is "
       "\"left\", \"center\" or \"right\". A contrast theme of Windows decides all colors by itself." },
-    { "ButtonOptions", "text: string, on_click?: function, default?: boolean, cancel?: boolean, " COMMON,
-      "Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`." },
+    { "ButtonOptions", "text: string, icon?: Icon, on_click?: function, default?: boolean, cancel?: boolean, " COMMON,
+      "`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the "
+      "one for `cancel`." },
+    { "IconOptions", "icon: Icon, label?: string, size?: number, color?: string, " COMMON,
+      "`size` is the width and the height, 16 if nothing else is said; icons for more than one size have a file for "
+      "each. `color` replaces `currentColor` in the file, which otherwise is that of texts. `label` tells blind users "
+      "what can be seen." },
     { "SwitchOptions", "text: string, on?: boolean, on_change?: function, " COMMON,
       "`on_change` gets whether it is on." },
     { "SliderOptions",
@@ -1193,6 +1281,14 @@ static const Function FUNCTIONS[] = {
       "Takes the space that is left, or with a size exactly that much." },
     { "label", ui_label, "options: LabelOptions", "Control", nullptr, "Text, in as many lines as it needs." },
     { "button", ui_button, "options: ButtonOptions", "Control", nullptr, "A button." },
+    { "icon", ui_icon, "options: IconOptions", "Control", nullptr, "A drawing. It does nothing by itself." },
+    { "load_icon", ui_load_icon, "path: string", "later Icon | error", nullptr,
+      "Reads an SVG file of at most 1 MB, for any number of controls. Paths and the capability `fs.read` are as in "
+      "`fs`. "
+      "`currentColor` in it becomes the color of the text next to it; other colors stay, but not on a `default` or "
+      "disabled button and in a contrast theme, where all of it has one color. Text, `<style>`, masks, patterns and "
+      "filters are not drawn, and links need `xlink:href`. A drawing that would take long, as with thousands of "
+      "groups that use each other, is `invalid`." },
     { "switch", ui_switch, "options: SwitchOptions", "Control", nullptr, "For what is on or off, at once." },
     { "check", ui_check, "options: SwitchOptions", "Control", nullptr, "A check box, for one of several choices." },
     { "slider", ui_slider, "options: SliderOptions", "Control", nullptr, "A number between two others." },
@@ -1225,7 +1321,9 @@ static const Function FUNCTIONS[] = {
       "Adds a value at the right end of a graph. The oldest one goes when there is no room." },
     { "Control:set_values", control_set_values, "values: number[]", "", nullptr, "Replaces the values of a graph." },
     { "Control:set_color", control_set_color, "color?: string", "", nullptr,
-      "Changes the color of a label, progress, ring or graph. Without one, it is that of the theme." },
+      "Changes the color of a label, progress, ring, graph or icon. Without one, it is that of the theme." },
+    { "Control:set_icon", control_set_icon, "icon?: Icon", "", nullptr,
+      "Changes the icon of a button or an icon. Without one, there is none." },
     { "Control:is_on", control_is_on, "", "boolean", nullptr, "Whether a switch or check is on." },
     { "Control:set_on", control_set_on, "on: boolean", "", nullptr, "Turns a switch or check on or off." },
     { "Control:selected", control_selected, "", "integer?", nullptr,

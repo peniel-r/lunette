@@ -366,6 +366,11 @@ static void check_apps(void) {
           true },
         { "the arguments", "local a, b = ... assert(a == 'one two' and b == 'é')", true },
         { "other files", "assert(require('other') == 42)", true },
+        { "an icon",
+          "assert(fs.write('data/i.svg', '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 "
+          "0h9v9z\"/></svg>')) assert(ui.load_icon('data/i.svg'))\n"
+          "local i, e = ui.load_icon(ROOT .. 'secret') assert(not i and e.code == 'denied', tostring(e))",
+          true },
     };
     char    capabilities[2'000], data[900];
     wchar_t container[] = L"Lunette.TestApp";

@@ -1080,6 +1080,12 @@ local Control = {}
 ---Closes it. Closing it again does nothing.
 function Control:close() end
 
+---@class Icon
+local Icon = {}
+
+---Closes it. Closing it again does nothing.
+function Icon:close() end
+
 ---@class Window
 local Window = {}
 
@@ -1144,12 +1150,26 @@ With `frame = false` it has no title and no border, and `radius` makes its corne
 ---@field hidden? boolean
 ---@field menu? MenuItem[]
 
----Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+---`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
 ---@class ButtonOptions
 ---@field text string
+---@field icon? Icon
 ---@field on_click? function
 ---@field default? boolean
 ---@field cancel? boolean
+---@field width? number
+---@field height? number
+---@field grow? boolean
+---@field disabled? boolean
+---@field hidden? boolean
+---@field menu? MenuItem[]
+
+---`size` is the width and the height, 16 if nothing else is said; icons for more than one size have a file for each. `color` replaces `currentColor` in the file, which otherwise is that of texts. `label` tells blind users what can be seen.
+---@class IconOptions
+---@field icon Icon
+---@field label? string
+---@field size? number
+---@field color? string
 ---@field width? number
 ---@field height? number
 ---@field grow? boolean
@@ -1433,6 +1453,18 @@ function ui.label(options) end
 ---@return Control
 function ui.button(options) end
 
+---A drawing. It does nothing by itself.
+---@param options IconOptions
+---@return Control
+function ui.icon(options) end
+
+---Reads an SVG file of at most 1 MB, for any number of controls. Paths and the capability `fs.read` are as in `fs`. `currentColor` in it becomes the color of the text next to it; other colors stay, but not on a `default` or disabled button and in a contrast theme, where all of it has one color. Text, `<style>`, masks, patterns and filters are not drawn, and links need `xlink:href`. A drawing that would take long, as with thousands of groups that use each other, is `invalid`.
+---@async
+---@param path string
+---@return Icon?
+---@return Error? error
+function ui.load_icon(path) end
+
 ---For what is on or off, at once.
 ---@param options SwitchOptions
 ---@return Control
@@ -1517,9 +1549,13 @@ function Control:push(value) end
 ---@param values number[]
 function Control:set_values(values) end
 
----Changes the color of a label, progress, ring or graph. Without one, it is that of the theme.
+---Changes the color of a label, progress, ring, graph or icon. Without one, it is that of the theme.
 ---@param color? string
 function Control:set_color(color) end
+
+---Changes the icon of a button or an icon. Without one, there is none.
+---@param icon? Icon
+function Control:set_icon(icon) end
 
 ---Whether a switch or check is on.
 ---@return boolean

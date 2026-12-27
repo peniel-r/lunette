@@ -15,6 +15,7 @@ constexpr float CANVAS_WIDTH = 240, CANVAS_HEIGHT = 160;
 constexpr float GRAPH_HEIGHT = 48;
 constexpr float RING_SIZE    = 72;
 constexpr float SCROLL_BAR   = 14;
+constexpr float ICON_GAP     = 8;
 constexpr float THUMB_LEAST  = 24;
 constexpr float EDIT_INSET   = 10;
 constexpr float TAB_PADDING  = 12;
@@ -86,6 +87,16 @@ Box control_body(const Control *control) {
     return (Box){ control->box.x, control->box.y + title, control->box.width, control->box.height - title };
 }
 
+float control_icon_size(const Control *control) {
+    return control->icon != nullptr || control->kind == CONTROL_ICON ? control->icon_size * control->ui->text_scale : 0;
+}
+
+// Next to the text of a button
+float control_icon_width(const Control *control) {
+    float size = control_icon_size(control);
+    return size > 0 && control->text.length > 0 ? size + ICON_GAP : size;
+}
+
 // ---- Widths
 
 static float widths_of(Control *group, float gap) {
@@ -124,7 +135,7 @@ static float find_natural_width(Control *control) {
         case CONTROL_LABEL:
             return text_width(control);
         case CONTROL_BUTTON:
-            return most(text_width(control) + 28, 80);
+            return most(ceilf(control_icon_width(control)) + text_width(control) + 28, 80);
         case CONTROL_MENU:
             return text_width(control) + 20;
         case CONTROL_SWITCH:
@@ -148,6 +159,8 @@ static float find_natural_width(Control *control) {
             return FIELD_WIDTH;
         case CONTROL_RING:
             return RING_SIZE;
+        case CONTROL_ICON:
+            return control_icon_size(control);
     }
     return 0;
 }
@@ -162,8 +175,9 @@ float control_natural_width(Control *control) {
 // Whether a column gives it its whole width
 static bool fills(const Control *control) {
     return control->width == 0 &&
-           (control->grows || (control->kind != CONTROL_BUTTON && control->kind != CONTROL_MENU &&
-                               control->kind != CONTROL_SWITCH && control->kind != CONTROL_CHECK));
+           (control->grows ||
+            (control->kind != CONTROL_BUTTON && control->kind != CONTROL_MENU && control->kind != CONTROL_SWITCH &&
+             control->kind != CONTROL_CHECK && control->kind != CONTROL_ICON));
 }
 
 static bool takes_rest(const Control *control) {
@@ -264,6 +278,8 @@ float control_height(Control *control, float width) {
             return GRAPH_HEIGHT;
         case CONTROL_RING:
             return RING_SIZE;
+        case CONTROL_ICON:
+            return control_icon_size(control);
     }
     return height + title_height(control);
 }

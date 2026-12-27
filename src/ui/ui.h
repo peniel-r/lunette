@@ -15,6 +15,7 @@
 #include <windows.h>
 
 typedef struct Control    Control;
+typedef struct Icon       Icon;       // See icon.c
 typedef struct CanvasView CanvasView; // See canvas.h
 typedef struct Window     Window;
 typedef struct Menu       Menu;
@@ -76,11 +77,12 @@ typedef enum {
     CONTROL_CANVAS,
     CONTROL_GRAPH,
     CONTROL_RING, // Its `text` is in the middle, and `hint` says what it is about
+    CONTROL_ICON, // Its `text` says what can be seen
 } ControlKind;
 
 typedef enum { LABEL_PLAIN, LABEL_DIM, LABEL_STRONG, LABEL_TITLE } LabelStyle;
 
-constexpr float FONT_SIZE = 14;
+constexpr float FONT_SIZE = 14, ICON_SIZE = 16;
 
 typedef struct {
     float width; // 0: a share of what is left
@@ -120,17 +122,22 @@ struct Control {
     float      *values; // Of a graph, the newest one at the end
     size_t      value_count, value_max;
     bool        has_bars;
-    Menu       *menu; // Of the right button of the mouse, or that opens from the bar
+    Menu       *menu;      // Of the right button of the mouse, or that opens from the bar
+    Icon       *icon;      // Of a button or an icon. nullptr: none
+    float       icon_size; // Without the size of text in Windows, which it follows
 
     // Where it is, set by layout.c
-    Box     box;
-    float   offset; // How far it is scrolled
-    Layout *label;  // Of `text`
-    float   label_width;
-    float   natural; // Its width without a limit. Below 0: not known yet
-    float   wanted;  // Where the caret of an editor would be if the line were long enough. Below 0: where it is
-    Layout *content; // Of the text that is edited
-    float   content_width;
+    Box      box;
+    float    offset; // How far it is scrolled
+    Layout  *label;  // Of `text`
+    float    label_width;
+    float    natural; // Its width without a limit. Below 0: not known yet
+    float    wanted;  // Where the caret of an editor would be if the line were long enough. Below 0: where it is
+    Layout  *content; // Of the text that is edited
+    float    content_width;
+    Image   *drawing; // Of `icon`, in this size and color
+    int      drawing_px;
+    uint32_t drawing_color;
 };
 
 typedef enum {
@@ -209,7 +216,20 @@ void     control_changed(Control *control, bool needs_layout);      // Draws it 
 [[nodiscard]] bool control_create_values(Control *graph, size_t max);
 void               control_push(Control *graph, double value); // The oldest one goes when there is no room
 
+// ---- icon.c
+
+// An SVG file, which every control that shows it draws in its own size and color. One user: the caller. Copies the
+// file. nullptr without memory
+Icon *icon_create(App *app, const char *svg, size_t length);
+void  icon_hold(Icon *icon);
+void  icon_release(Icon *icon); // nullptr is fine
+// With this instead of `currentColor`. nullptr if it cannot be drawn. Not while a window is drawn
+Image *icon_draw(const Icon *icon, Renderer *renderer, uint32_t color, int size_px);
+
 // ---- layout.c
+
+float control_icon_size(const Control *control);  // 0: it has none
+float control_icon_width(const Control *control); // With the gap to the text
 
 float   ui_row_height(const Ui *ui); // Of a control
 float   list_row_height(const Ui *ui);

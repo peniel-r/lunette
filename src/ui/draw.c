@@ -220,6 +220,52 @@ static void draw_scroll_bar(const Canvas *c, Control *control) {
 
 // ---- Controls
 
+typedef struct {
+    uint32_t color;
+    bool     is_only; // Also instead of the colors in the file, which nobody has chosen for what is behind it now
+} IconLook;
+
+static IconLook icon_look(const Canvas *c, const Control *control, State state) {
+    const Style *style      = c->style;
+    bool         on_accent  = control->kind == CONTROL_BUTTON && control->is_default && state.is_enabled;
+    bool         has_chosen = control->has_color && state.is_enabled && !style->is_contrast;
+    return (IconLook){ .color   = on_accent    ? style->on_accent
+                                  : has_chosen ? control->color
+                                               : text_color(c, state),
+                       .is_only = on_accent || !state.is_enabled || style->is_contrast };
+}
+
+// Before the window is drawn, because an image needs the renderer for itself
+static void prepare_icon(const Canvas *c, Control *control) {
+    uint32_t color = icon_look(c, control, state_of(c, control)).color;
+    int      size  = (int)lroundf(control_icon_size(control) * c->window->dpi / 96);
+    if (control->drawing != nullptr && control->drawing_px == size && control->drawing_color == color) {
+        return;
+    }
+    image_destroy(control->drawing);
+    control->drawing       = icon_draw(control->icon, c->ui->renderer, color, size);
+    control->drawing_px    = size;
+    control->drawing_color = color;
+}
+
+static void draw_drawing(const Canvas *c, const Control *control, State state, Box box) {
+    IconLook look = icon_look(c, control, state);
+    surface_image(c->surface, control->drawing, box, look.color, look.is_only);
+}
+
+// The icon and the text stand in the middle together
+static void draw_face(const Canvas *c, Control *control, State state, uint32_t color) {
+    Box     inside = shrink(control->box, 8);
+    float   icon   = control_icon_width(control);
+    Layout *label  = control_label(control, inside.width - icon);
+    float   left   = (inside.width - icon - layout_width(label)) / 2;
+    inside.x += left > 0 ? left : 0;
+    if (icon > 0) {
+        draw_drawing(c, control, state, (Box){ inside.x, inside.y, control_icon_size(control), inside.height });
+    }
+    draw_layout(c, label, (Box){ inside.x + icon, inside.y, layout_width(label), inside.height }, AT_START, color);
+}
+
 static void draw_button(const Canvas *c, Control *control, State state) {
     const Style *style = c->style;
     if (control->is_default && state.is_enabled) {
@@ -231,8 +277,7 @@ static void draw_button(const Canvas *c, Control *control, State state) {
     } else {
         draw_plate(c, state, control->box, false);
     }
-    draw_layout(c, control_label(control, control->box.width - 16), shrink(control->box, 8), AT_CENTER,
-                control->is_default && state.is_enabled ? style->on_accent : text_color(c, state));
+    draw_face(c, control, state, control->is_default && state.is_enabled ? style->on_accent : text_color(c, state));
     draw_focus(c, state, control->box, RADIUS);
 }
 
@@ -514,6 +559,9 @@ static void draw_control(const Canvas *c, Control *control) {
         case CONTROL_RING:
             draw_ring(c, control, state);
             break;
+        case CONTROL_ICON:
+            draw_drawing(c, control, state, control->box);
+            break;
         case CONTROL_BUTTON:
             draw_button(c, control, state);
             break;
@@ -573,6 +621,11 @@ bool window_draw(Window *window) {
     Canvas   canvas     = { window, window->surface, &window->style, window->ui };
     uint32_t background = canvas.style->background;
     bool     is_round   = window->radius > 0 && !window->has_frame;
+    for (Control *control = window->root; control != nullptr; control = control_after(window->root, control)) {
+        if (control->icon != nullptr) {
+            prepare_icon(&canvas, control);
+        }
+    }
     surface_begin(window->surface, is_round ? 0 : background);
     if (is_round) {
         surface_fill(window->surface, window->root->box, window->radius, background);

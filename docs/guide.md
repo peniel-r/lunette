@@ -238,6 +238,17 @@ name:focus()
 - **Order of definition.** A function in the options can only use local variables that were declared before, so write `local window` first and set it later.
 - **Changing something from the script** does not call `on_change`.
 - **Colors and fonts** follow Windows. Choose a `color` only for what has a meaning.
+- **Icons** are SVG files, for buttons and on their own. In the file, write `currentColor` instead of a color, and the icon fits to light, dark and disabled by itself:
+
+```lua
+local save = assert(ui.load_icon("app/save.svg")) -- A file next to main.lua
+local rain = assert(ui.load_icon("app/rain.svg"))
+ui.window({ title = "Icons" }, {
+    ui.row { ui.icon { icon = rain, size = 32, label = "Rain" }, ui.label { text = "12°" } },
+    ui.button { text = "Save", icon = save },
+})
+```
+
 - **Closing.** With `on_close` the window stays open until the script calls `window:close()`. That is the place to ask whether to save:
 
 ```lua
@@ -438,6 +449,7 @@ print(pcall(branch, "C:/"))
 | An editor | 100,000 characters |
 | A `layout` of a canvas | 2,000 boxes and 8,000 lines of text |
 | All Lua files of an app | 16 MB |
+| An icon | 1 MB, and it must not take long to draw |
 
 A turn that is stopped cannot catch that with `pcall`, or an endless loop would go on forever.
 
@@ -477,7 +489,7 @@ An app cannot tell the difference, except that `data` is another folder and that
 | [processes](../examples/processes) | A table that is always up to date, a filter, a question before something is lost |
 | [weather](../examples/weather) | The web, JSON, choosing between results |
 | [pc](../examples/pc) | Monitors, drives, power, devices, the clipboard |
-| [focus](../examples/focus) | A small window above all others, a task that is stopped, notifications |
+| [focus](../examples/focus) | A small window above all others, icons, a task that is stopped, notifications |
 | [widgets](../examples/widgets) | Windows on the desktop, menus, one file for each part |
 | [pixels](../examples/pixels) | Drawing with the mouse, buffers and pictures, writing a PNG file |
 | [merchant](../examples/merchant) | `layout`: a menu as in a game, with pictures, bars, a list that scrolls, and buttons |

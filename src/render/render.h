@@ -7,7 +7,7 @@
 
 // The only door to Direct2D, DirectWrite and DirectComposition. Sizes and positions are in
 // device-independent pixels (1/96 inch) unless a name ends in _px. Colors are 0xAARRGGBB.
-// Use it from one thread. Destroy layouts and surfaces before their renderer.
+// Use it from one thread. Destroy layouts, images and surfaces before their renderer.
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +20,7 @@ typedef struct {
 typedef struct Renderer Renderer; // The device and the fonts, shared by all windows
 typedef struct Surface  Surface;  // What one window shows
 typedef struct Layout   Layout;   // Text with its place for each letter, so a redraw does not repeat that
+typedef struct Image    Image;    // A picture in the size it is shown in
 
 typedef struct {
     float x, y, width, height;
@@ -72,6 +73,11 @@ Box     layout_ink(const Layout *layout); // What it covers. Letters can reach o
 bool layout_paint(Renderer *renderer, const Layout *layout, float scale, float x, float y, uint32_t color,
                   uint32_t width_px, uint32_t height_px, uint8_t *pixels);
 
+// An SVG that fills as much of the size as its proportions allow. It cannot have <text>, <style>, masks or filters,
+// which Direct2D ignores. nullptr on failure, also if it would take long. Not between surface_begin and surface_end
+Image *image_create_svg(Renderer *renderer, const char *svg, size_t length, uint32_t width_px, uint32_t height_px);
+void   image_destroy(Image *image);
+
 // The window needs WS_EX_NOREDIRECTIONBITMAP. over_children: what is drawn covers child windows, such as a canvas
 Surface *surface_create(Renderer *renderer, HWND window, uint32_t width_px, uint32_t height_px, float dpi,
                         bool over_children);
@@ -84,6 +90,9 @@ void surface_fill(Surface *surface, Box box, float radius, uint32_t color);
 // Its frame, `thickness` wide, inside the same rectangle
 void surface_outline(Surface *surface, Box box, float radius, float thickness, uint32_t color);
 void surface_layout(Surface *surface, const Layout *layout, float x, float y, uint32_t color);
+// In the middle of the box, in its own pixels. It is as opaque as `color`, and with `is_one_color` has that everywhere.
+// nullptr draws nothing
+void surface_image(Surface *surface, const Image *image, Box box, uint32_t color, bool is_one_color);
 // A part of a circle inside the square around it, from the top as a clock goes. `part`: 0 to 1
 void surface_arc(Surface *surface, Box box, float part, float thickness, uint32_t color);
 // A line through all points, and what is below it down to `bottom`
@@ -93,6 +102,8 @@ void surface_curve(Surface *surface, const Point *points, size_t count, float bo
 void surface_clip(Surface *surface, Box box);
 void surface_unclip(Surface *surface);
 bool surface_end(Surface *surface); // False when the device is lost: recreate the renderer
+// For tests: red, green, blue and alpha of the frame before the last one
+bool surface_read(Surface *surface, uint32_t width_px, uint32_t height_px, uint8_t *pixels);
 
 #ifdef __cplusplus
 }

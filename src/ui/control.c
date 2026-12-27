@@ -127,6 +127,7 @@ Control *control_create(Ui *ui, ControlKind kind) {
         control->wanted         = -1;
         control->edit.has_lines = kind == CONTROL_EDITOR;
         control->most           = 1;
+        control->icon_size      = ICON_SIZE;
     }
     return control;
 }
@@ -165,6 +166,8 @@ void control_release(Control *control) {
     edit_free(&control->edit);
     layout_destroy(control->label);
     layout_destroy(control->content);
+    image_destroy(control->drawing);
+    icon_release(control->icon);
     app_free(app, control->values, control->value_max * sizeof(float));
     app_free(app, control, sizeof(*control));
 }
