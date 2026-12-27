@@ -280,7 +280,10 @@ int main(int argc, char **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     show_memory("at the start");
 
-    RegisterClassW(&(WNDCLASSW){ .lpfnWndProc = DefWindowProcW, .hInstance = module, .lpszClassName = L"LunetteForm" });
+    RegisterClassW(&(WNDCLASSW){ .lpfnWndProc   = DefWindowProcW,
+                                 .hInstance     = module,
+                                 .hIcon         = LoadIconW(module, MAKEINTRESOURCEW(1)),
+                                 .lpszClassName = L"LunetteForm" });
     RegisterClassW(&(WNDCLASSW){ .lpfnWndProc = canvas_proc, .hInstance = module, .lpszClassName = L"LunetteCanvas" });
     HWND window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST, L"LunetteForm", L"Lunette canvas spike",
                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, left, 60, WIDTH, HEIGHT, nullptr, nullptr,

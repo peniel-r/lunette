@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-labelledby="lunette-title">
+  <title id="lunette-title">Lunette</title>
+  <style>
+    .rim{fill:#2A4676;fill:var(--lunette-rim,#2A4676)}
+    .tile{fill:#0F1C36;fill:var(--lunette-tile,#0F1C36)}
+    .frame{fill:#4976B8;fill:var(--lunette-frame,#4976B8)}
+    .sill{fill:#5888CA;fill:var(--lunette-sill,#5888CA)}
+    .sky{fill:#070C19;fill:var(--lunette-sky,#070C19)}
+    .pane{fill:#0D1932;fill:var(--lunette-pane,#0D1932)}
+    .moon{fill:#F8C646;fill:var(--lunette-moon,#F8C646)}
+  </style>
+  <rect width="48" height="48" rx="10" class="rim"/>
+  <rect x="1" y="1" width="46" height="46" rx="9" class="tile"/>
+  <path d="M8 20a16 16 0 0 1 32 0v19H8Z" class="frame"/>
+  <rect x="6" y="39" width="36" height="4" rx="2" class="sill"/>
+  <path d="M12 20a12 12 0 0 1 24 0v10H12Z" class="sky"/>
+  <path d="M12 32h10v7H12Zm14 0h10v7H26Z" class="pane"/>
+  <path d="M24.46 11.92A7.35 7.35 0 1 0 31.99 21.67A6.20 6.20 0 0 1 24.46 11.92Z" class="moon"/>
+</svg>

@@ -14,6 +14,7 @@
 constexpr UINT CHECK_MS    = 100; // How often a dialog looks whether anyone still waits for it
 constexpr int  BUTTONS_MAX = 8, TYPES_MAX = 32;
 constexpr int  FIRST_BUTTON = 100; // Below are those of Windows, such as IDCANCEL
+constexpr WORD ICON_LUNETTE = 1;   // Matches src/lunette.rc
 
 const char DIALOG_QUESTION[]  = "text: string, details?: string, title?: string, buttons?: string[], icon?: string";
 const char DIALOG_FILE_TYPE[] = "name: string, patterns: string[]";
@@ -28,7 +29,27 @@ typedef struct {
     TASKDIALOG_BUTTON buttons[BUTTONS_MAX];
 } Question;
 
+static void show_dialog_icon(HWND window) {
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    UINT      dpi      = GetDpiForWindow(window);
+    HICON     big =
+        (HICON)LoadImageW(instance, MAKEINTRESOURCEW(ICON_LUNETTE), IMAGE_ICON, GetSystemMetricsForDpi(SM_CXICON, dpi),
+                          GetSystemMetricsForDpi(SM_CYICON, dpi), LR_SHARED);
+    HICON small = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(ICON_LUNETTE), IMAGE_ICON,
+                                    GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi),
+                                    LR_SHARED);
+    if (big != nullptr) {
+        SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)big);
+    }
+    if (small != nullptr) {
+        SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+}
+
 static HRESULT CALLBACK watch(HWND window, UINT message, WPARAM, LPARAM, LONG_PTR user) {
+    if (message == TDN_CREATED) {
+        show_dialog_icon(window);
+    }
     if (message == TDN_TIMER && job_is_stopped((const Job *)user)) {
         SendMessageW(window, TDM_CLICK_BUTTON, IDCANCEL, 0);
     }

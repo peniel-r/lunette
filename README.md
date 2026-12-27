@@ -1,3 +1,5 @@
+<img src="assets/lunette.svg" width="64" height="64" alt="Lunette">
+
 # Lunette
 
 A Lua runtime for native Windows programs: forms, GPU graphics, audio, input and system services, behind an interface that checks every call. Written in C23.

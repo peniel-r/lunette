@@ -8,6 +8,7 @@
 
 constexpr UINT    WM_ACCESS      = WM_APP + 1; // From a screen reader, see accessible.h
 constexpr wchar_t WINDOW_CLASS[] = L"LunetteWindow";
+constexpr WORD    ICON_LUNETTE   = 1; // Matches src/lunette.rc
 constexpr float   WIDTH_LEAST = 280, WIDTH_MOST = 900;
 constexpr int     BLINKS_MOST      = 40;
 constexpr UINT    TURN_MS          = 10;
@@ -72,6 +73,19 @@ static void renew_renderer(Ui *ui) {
 static void show_title_dark(const Window *window) {
     BOOL is_dark = window->style.is_dark;
     DwmSetWindowAttribute(window->handle, DARK_TITLE, &is_dark, sizeof(is_dark));
+}
+
+static HICON load_icon(int metric_x, int metric_y, UINT dpi) {
+    HICON icon =
+        (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ICON_LUNETTE), IMAGE_ICON,
+                          GetSystemMetricsForDpi(metric_x, dpi), GetSystemMetricsForDpi(metric_y, dpi), LR_SHARED);
+    return icon != nullptr ? icon : LoadIconW(nullptr, IDI_APPLICATION);
+}
+
+static void show_icon(const Window *window) {
+    UINT dpi = (UINT)window->dpi;
+    SendMessageW(window->handle, WM_SETICON, ICON_BIG, (LPARAM)load_icon(SM_CXICON, SM_CYICON, dpi));
+    SendMessageW(window->handle, WM_SETICON, ICON_SMALL, (LPARAM)load_icon(SM_CXSMICON, SM_CYSMICON, dpi));
 }
 
 static void restyle(Window *window) {
@@ -487,6 +501,7 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
         case WM_DPICHANGED: {
             const RECT *place = (const RECT *)lparam;
             window->dpi       = LOWORD(wparam);
+            show_icon(window);
             SetWindowPos(handle, nullptr, place->left, place->top, place->right - place->left,
                          place->bottom - place->top, SWP_NOZORDER | SWP_NOACTIVATE);
             if (window->handle != nullptr) {
@@ -684,9 +699,10 @@ bool ui_prepare(Ui *ui, Error *error) {
         WNDCLASSEXW class = { .cbSize        = sizeof(class),
                               .lpfnWndProc   = procedure,
                               .hInstance     = GetModuleHandleW(nullptr),
-                              .hIcon         = LoadIconW(nullptr, IDI_APPLICATION),
+                              .hIcon         = load_icon(SM_CXICON, SM_CYICON, USER_DEFAULT_SCREEN_DPI),
                               .hCursor       = LoadCursorW(nullptr, IDC_ARROW),
-                              .lpszClassName = WINDOW_CLASS };
+                              .lpszClassName = WINDOW_CLASS,
+                              .hIconSm       = load_icon(SM_CXSMICON, SM_CYSMICON, USER_DEFAULT_SCREEN_DPI) };
         is_registered     = RegisterClassExW(&class) != 0;
         allow_dark_menus();
     }
@@ -809,6 +825,8 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
     loop_hold(ui->app->loop, 1);
     show_title_dark(window);
     place(window, options);
+    window->dpi = (float)GetDpiForWindow(window->handle);
+    show_icon(window);
     window->focus = nullptr;
     SetWindowLongPtrW(window->handle, GWLP_USERDATA, (LONG_PTR)window);
     paint(window); // Before it is there, so that it does not appear empty

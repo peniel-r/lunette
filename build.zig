@@ -136,6 +136,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/gpu/gpu.h",
     "src/gpu/polygon.h",
     "src/gpu/shader.h",
+    "assets/lunette.png",
     "src/gpu/shaders/canvas_pixel.dxil",
     "src/gpu/shaders/canvas_vertex.dxil",
     "src/render/render.h",
@@ -182,6 +183,7 @@ pub fn build(b: *std.Build) void {
     canvas.root_module.addIncludePath(b.path("src"));
     canvas.root_module.addCSourceFile(.{ .file = b.path("spikes/canvas/main.c"), .flags = c_flags });
     canvas.root_module.addCSourceFile(.{ .file = b.path("src/render/render.cpp"), .flags = cpp_flags });
+    canvas.root_module.addWin32ResourceFile(.{ .file = b.path("src/lunette.rc") });
     canvas.root_module.linkLibrary(sdl_library);
     for ([_][]const u8{ "d2d1", "d3d11", "dcomp", "dwmapi", "dwrite", "dxgi", "dxguid", "gdi32", "ole32", "psapi", "user32", "uuid" }) |name|
         canvas.root_module.linkSystemLibrary(name, .{});
@@ -233,6 +235,7 @@ pub fn build(b: *std.Build) void {
     });
     lunette.root_module.addIncludePath(b.path("src"));
     lunette.root_module.addCSourceFile(.{ .file = b.path("src/main.c"), .flags = c_flags });
+    lunette.root_module.addWin32ResourceFile(.{ .file = b.path("src/lunette.rc") });
     lunette.root_module.linkLibrary(core);
     b.installArtifact(lunette);
 
@@ -254,6 +257,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addIncludePath(lua_source);
         exe.root_module.addIncludePath(toml_source);
         exe.root_module.addCSourceFile(.{ .file = source, .flags = c_flags });
+        exe.root_module.addWin32ResourceFile(.{ .file = b.path("src/lunette.rc") });
         exe.root_module.linkLibrary(core);
         exe.root_module.linkLibrary(lua); // Its headers and those of SDL
         exe.root_module.linkLibrary(sdl_library);
@@ -274,6 +278,7 @@ pub fn build(b: *std.Build) void {
     bench.root_module.addIncludePath(lua_source);
     bench.root_module.addIncludePath(toml_source);
     bench.root_module.addCSourceFile(.{ .file = b.path("bench/frame.c"), .flags = c_flags });
+    bench.root_module.addWin32ResourceFile(.{ .file = b.path("src/lunette.rc") });
     bench.root_module.linkLibrary(core);
     bench.root_module.linkLibrary(lua);
     bench.root_module.linkLibrary(sdl_library);
@@ -347,9 +352,10 @@ const Asan = struct {
         // Without the manifest, Windows gives the program an old comctl32, which has no dialogs for questions
         const files = b.addWriteFiles();
         _ = files.addCopyFile(b.path("src/lunette.manifest"), "lunette.manifest");
+        _ = files.addCopyFile(b.path("assets/lunette.ico"), "lunette.ico");
         const windres = b.addSystemCommand(&.{ "windres", "-O", "coff" });
         windres.addPrefixedDirectoryArg("-I", files.getDirectory());
-        windres.addFileArg(files.add("manifest.rc", "1 24 \"lunette.manifest\"\n"));
+        windres.addFileArg(files.add("manifest.rc", "1 24 \"lunette.manifest\"\n1 ICON \"lunette.ico\"\n"));
         rest[2] = windres.addOutputFileArg("manifest.o");
         return self;
     }

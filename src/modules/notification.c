@@ -3,9 +3,14 @@
 #include "modules/modules.h"
 #include "platform/winrt.h"
 
+#include <shlobj.h>
 #include <stdio.h>
 
 constexpr size_t TEXT_MAX = 1'000;
+
+static const unsigned char ICON_PNG[] = {
+#embed "../../assets/lunette.png"
+};
 
 typedef struct Xml      Xml;
 typedef struct Toast    Toast;
@@ -78,13 +83,55 @@ static const wchar_t *escape(Job *job, Text text) {
     return copy != nullptr ? job_wide(job, (Text){ copy, length }) : nullptr;
 }
 
-// Windows shows only notifications of programs that it knows. This makes it know the app, with its name
-static bool register_app(const wchar_t *id, const char *name) {
+static const wchar_t *write_icon(Arena *arena) {
+    wchar_t *local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &local))) {
+        return nullptr;
+    }
+    const wchar_t *folder = wide_format(arena, L"%ls\\Lunette", local);
+    const wchar_t *path   = wide_format(arena, L"%ls\\Lunette\\lunette.png", local);
+    const wchar_t *draft  = wide_format(arena, L"%ls\\Lunette\\lunette.%lu.png", local, GetCurrentThreadId());
+    CoTaskMemFree(local);
+    if (folder == nullptr || path == nullptr || draft == nullptr) {
+        return nullptr;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA existing = {};
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &existing) && existing.nFileSizeHigh == 0 &&
+        existing.nFileSizeLow == sizeof(ICON_PNG)) {
+        return path;
+    }
+    if (!CreateDirectoryW(folder, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        return nullptr;
+    }
+    HANDLE file    = CreateFileW(draft, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD  written = 0;
+    bool   ok = file != INVALID_HANDLE_VALUE && WriteFile(file, ICON_PNG, (DWORD)sizeof(ICON_PNG), &written, nullptr) &&
+                written == sizeof(ICON_PNG);
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+    }
+    if (ok && MoveFileExW(draft, path, MOVEFILE_REPLACE_EXISTING)) {
+        return path;
+    }
+    DeleteFileW(draft);
+    return nullptr;
+}
+
+// Windows shows only notifications of programs that it knows. This makes it know the app, with its name and icon
+static bool register_app(Arena *arena, const wchar_t *id, const char *name) {
     wchar_t key[200], wide[64];
     swprintf(key, 200, L"Software\\Classes\\AppUserModelId\\%ls", id);
     int length = MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, 64);
-    return length > 0 && RegSetKeyValueW(HKEY_CURRENT_USER, key, L"DisplayName", REG_SZ, wide,
-                                         (DWORD)((size_t)length * sizeof(wchar_t))) == ERROR_SUCCESS;
+    if (length <= 0 || RegSetKeyValueW(HKEY_CURRENT_USER, key, L"DisplayName", REG_SZ, wide,
+                                       (DWORD)((size_t)length * sizeof(wchar_t))) != ERROR_SUCCESS) {
+        return false;
+    }
+    const wchar_t *icon = write_icon(arena);
+    if (icon != nullptr) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, L"IconUri", REG_SZ, icon,
+                        (DWORD)((wcslen(icon) + 1) * sizeof(wchar_t)));
+    }
+    return true;
 }
 
 static HRESULT show(ToastJob *job, const wchar_t *id, const wchar_t *content) {
@@ -137,7 +184,7 @@ static void show_work(Job *base) {
         return;
     }
     HRESULT initialized = RoInitialize(RO_INIT_MULTITHREADED);
-    if (!register_app(id, job->app)) {
+    if (!register_app(&base->arena, id, job->app)) {
         job_fail(base, "failed", "show", "Windows does not take the name of the app");
     } else {
         HRESULT result = show(job, id, content);
