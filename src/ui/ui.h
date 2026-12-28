@@ -30,6 +30,7 @@ typedef struct {
 
 typedef struct {
     uint32_t background, text, dim, disabled;
+    uint32_t pastel, frost;             // Behind content that stays, and behind what frames it. Both opaque
     uint32_t field;                     // Behind what holds input or many things: deeper than the background
     uint32_t control, hovered, pressed; // Behind what can be clicked
     uint32_t border, mark;              // Around it, and around what is switched on and off
@@ -110,16 +111,19 @@ struct Control {
     Control    *parent, *first, *last, *next, *previous;
 
     // As the app wants it
-    WideText    text, hint;    // A label, or what stands above a control. Then what an empty input shows
+    WideText    text, hint;    // A label, or what stands above a control. Then what an empty input shows, or the
+                               // name of a button that has only an icon
     float       width, height; // 0: as large as it needs to be
     float       gap, padding;  // Of groups
     bool        grows, is_disabled, is_hidden;
     bool        scrolls;               // Of a column
+    bool        is_pastel;             // Of a group: it has the surface of a window behind it
     bool        is_default, is_cancel; // Of a button: Enter and Escape
+    bool        has_state;             // Of a button: it stands for something that is on or off
     bool        is_password;           // Of an input
     LabelStyle  label_style;
     Callback    on_change, on_use;        // on_use: a click, Enter or a double click
-    bool        is_on;                    // Of a switch or a check box
+    bool        is_on;                    // Of a switch, a check box or a button
     double      value, least, most, step; // Of a slider, a progress bar or a ring. `most` of a graph, 0: as needed
     size_t      selected;                 // Starts at 1. 0: none
     Strings     items;                    // Of a choice, a list or tabs. Of a table all cells, row by row
@@ -176,6 +180,15 @@ struct Window {
     bool        has_background;
     uint32_t    background;
     float       radius;
+    bool        is_frost;   // What is behind it shows through, blurred, if `is_clear`
+    bool        is_clear;   // Windows can do that, and the user wants it
+    int         backdrop;   // What Windows was told about it last, see show_backdrop
+    bool        is_waiting; // For the answer to a question, and takes no clicks
+    float       veil;       // How far it has faded for that, from 0 to 1
+    HWND        tip;        // See tip.c. nullptr until there is something to say
+    wchar_t     tip_text[80];
+    size_t      tip_length; // 0: it says nothing now
+    RECT        tip_area;
     Layer       layer;
     RECT        moved_from;  // Where the user began to move it
     bool        shows_focus; // Since the keyboard was used
@@ -275,7 +288,8 @@ Box   slider_track(const Control *slider);
 // ---- style.c
 
 Style style_get(void);
-Style style_on(uint32_t background); // As far as Windows leaves the colors to the app
+Style style_on(uint32_t background);              // As far as Windows leaves the colors to the app
+Style style_on_frost(Style style, bool is_clear); // With a background that lets a little through, or none of it
 float text_scale_get(void);
 // Surfaces get their hue from `tint`. `accent` becomes darker or lighter if it could not be seen on them
 Style    style_make(uint32_t accent, uint32_t tint, bool is_dark);
@@ -338,6 +352,11 @@ void menu_show(Window *window, Menu *menu, POINT at);
 size_t menu_choose(Window *window, const Strings *items, size_t selected, POINT at);
 bool   menu_key(App *app, const Menu *menu, WPARAM key, bool control, bool shift, bool alt); // Whether one has this key
 
+// ---- tip.c
+
+void tip_follow(Window *window, UINT message, WPARAM wparam, LPARAM lparam); // After each message of the mouse
+void tip_restyle(Window *window);
+
 // ---- window.c
 
 typedef struct {
@@ -354,6 +373,7 @@ typedef struct {
     bool     has_background;
     uint32_t background; // 0xAARRGGBB
     float    radius;     // Without a frame
+    bool     is_frost;   // Only without a frame and a background
 } WindowOptions;
 
 // Shows it. `content` belongs to the window if this succeeds, which then has two users: the user and the caller

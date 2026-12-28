@@ -1019,13 +1019,17 @@ Changes the color of a label, progress, ring, graph or icon. Without one, it is 
 
 Changes the icon of a button or an icon. Without one, there is none.
 
+### `Control:set_label(label: string)`
+
+Replaces the `label` of a button.
+
 ### `Control:is_on()` → `boolean`
 
-Whether a switch or check is on.
+Whether a switch or check is on, or a button that was created with `on`.
 
 ### `Control:set_on(on: boolean)`
 
-Turns a switch or check on or off.
+Turns a switch, a check or such a button on or off.
 
 ### `Control:selected()` → `integer?`
 
@@ -1111,6 +1115,8 @@ Sizes are in units of 1/96 inch, without the frame. Without them, the window is 
 
 With `frame = false` it has no title and no border, and `radius` makes its corners round. The user moves it by any place where no control is. A `background` such as `#10182080` lets half of what is behind it through, and decides whether texts are light or dark; a contrast theme of Windows ignores it. `layer` is "normal", "top" for above all others, or "desktop" for behind them: there it stays when Windows shows the desktop, and it does not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all but those on the desktop. With `click_through` the mouse reaches what is behind it.
 
+`material` is "pastel" for a surface with a little of the accent color, as all windows have it, or "frost" for what floats above others: what is behind it shows through a little, blurred. That needs `frame = false`, and `radius` is 0, 4 or 8 there, 8 if nothing else is said. Without transparency effects in Windows, frost is opaque.
+
 - `title: string`
 - `width?: number`
 - `height?: number`
@@ -1127,6 +1133,7 @@ With `frame = false` it has no title and no border, and `radius` makes its corne
 - `background?: string`
 - `radius?: number`
 - `on_move?: function`
+- `material?: string`
 
 ### MenuItem
 
@@ -1141,11 +1148,12 @@ Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and
 
 ### GroupOptions
 
-`gap` is between the controls, 12 if not given, `padding` around all of them.
+`gap` is between the controls, 12 if not given, `padding` around all of them. With `material = "pastel"` the group is opaque, for content in a window of frost: let it reach the edges, with `padding = 0` for the window.
 
 - `gap?: number`
 - `padding?: number`
 - `scroll?: boolean`
+- `material?: string`
 - `width?: number`
 - `height?: number`
 - `grow?: boolean`
@@ -1171,11 +1179,15 @@ Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and
 
 ### ButtonOptions
 
-`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+`icon` stands before the text. Without a text there is only the icon, and the button needs a `label`: it appears next to the mouse, and blind users hear it. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
 
-- `text: string`
+With `on`, true or false, the button stands for something that is on or off, and has the accent color while it is on. A click does not change that by itself: call `set_on`.
+
+- `text?: string`
+- `label?: string`
 - `icon?: Icon`
 - `on_click?: function`
+- `on?: boolean`
 - `default?: boolean`
 - `cancel?: boolean`
 - `width?: number`

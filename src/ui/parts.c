@@ -102,7 +102,7 @@ static void list_control(const Window *window, Control *control, AccessibleParts
     }
     bool           is_focused = window->focus == control;
     AccessiblePart part       = { .id          = control->id,
-                                  .kind        = KINDS[control->kind],
+                                  .kind        = control->has_state ? PART_SWITCH : KINDS[control->kind],
                                   .is_focused  = is_focused,
                                   .is_on       = control->is_on,
                                   .is_disabled = !control_is_enabled(control),

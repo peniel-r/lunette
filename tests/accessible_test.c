@@ -10,7 +10,8 @@ static const char CODE[] =
     "ui.label { text = 'Hello' }, ui.canvas { label = 'Shapes', height = 20 }, ui.graph { label = 'Load', height = 20 "
     "}, ui.ring { label = 'Disk', text = '62%', value = 0.62 }, ui.canvas { height = 20 }, name, "
     "ui.input { label = 'Secret', text = 'xyz', password = true },\n"
-    "ui.switch { text = 'Sound', on = true, on_change = note 'sound' }, ui.slider { label = 'Volume', min = 10, max = "
+    "ui.switch { text = 'Sound', on = true, on_change = note 'sound' }, ui.button { label = 'Mute', on = true, "
+    "on_click = note 'mute' }, ui.slider { label = 'Volume', min = 10, max = "
     "20, value = 12, on_change = note 'volume' },\n"
     "ui.list { label = 'List', items = { 'one', 'two', 'three' }, selected = 2, on_change = note 'list' },\n"
     "ui.tabs { pages = { { title = 'A', controls = { ui.label { text = 'in A' } } }, { title = 'B', controls = { "
@@ -106,6 +107,14 @@ static void check_values(IUIAutomationElement *root) {
               SUCCEEDED(range->lpVtbl->get_CurrentMaximum(range, &most)) && most == 20 &&
               FAILED(range->lpVtbl->SetValue(range, 21)) && SUCCEEDED(range->lpVtbl->SetValue(range, 15)),
           "a slider can be moved", "it cannot");
+    IUIAutomationElement       *mute  = find(root, L"Mute", UIA_ButtonControlTypeId);
+    IUIAutomationTogglePattern *turn  = pattern(mute, UIA_TogglePatternId, &TOGGLE);
+    enum ToggleState            muted = ToggleState_Indeterminate;
+    check(turn != nullptr && SUCCEEDED(turn->lpVtbl->get_CurrentToggleState(turn, &muted)) && muted == ToggleState_On &&
+              SUCCEEDED(turn->lpVtbl->Toggle(turn)),
+          "a button without a text has a name and a state", "it has not");
+    release(turn);
+    release(mute);
     release(toggle);
     release(range);
     release(sound);
@@ -246,7 +255,7 @@ int main(void) {
         check(thread != nullptr && turn_until(&running, thread), "the screen reader ends", "it hangs");
         CloseHandle(thread);
         lua_getglobal(L, "result");
-        const char *expected = "namenew € soundfalse volume15.0 list3 tab2 save"
+        const char *expected = "namenew € soundfalse volume15.0 mutenil list3 tab2 save"
                                "nil";
         const char *result   = lua_pcall(L, 0, 1, 0) == LUA_OK ? lua_tostring(L, -1) : "";
         check(result != nullptr && strcmp(result, expected) == 0, "the app hears of all of it", result);

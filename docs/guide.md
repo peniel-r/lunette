@@ -279,6 +279,19 @@ window:close()
 
 **On the desktop.** `frame = false`, `layer = "desktop"` or `"top"`, `background` and `radius` make widgets. See `examples/widgets` and `examples/focus`.
 
+**Floating above others.** With `material = "frost"` a window without a frame lets a little of what is behind it through, blurred. Content for reading goes into a group with `material = "pastel"`, which is opaque. A button with only an icon has a `label`, and `on` for something that is on or off:
+
+```lua
+local pin
+pin = ui.button { label = "Keep", icon = assert(ui.load_icon("app/save.svg")), on = false, on_click = function()
+    pin:set_on(not pin:is_on())
+end }
+ui.window({ title = "Note", frame = false, material = "frost", width = 260, padding = 0 }, {
+    ui.row({ ui.label { text = "Note", style = "strong", grow = true }, pin }, { padding = 12 }),
+    ui.column({ ui.editor { label = "Text" } }, { padding = 12, material = "pastel" }),
+})
+```
+
 ## Drawing
 
 `ui.canvas` is an area that a script draws with the graphics card. `on_frame` gets a `Painter` and the seconds since the last frame.
@@ -490,6 +503,7 @@ An app cannot tell the difference, except that `data` is another folder and that
 | [weather](../examples/weather) | The web, JSON, choosing between results |
 | [pc](../examples/pc) | Monitors, drives, power, devices, the clipboard |
 | [focus](../examples/focus) | A small window above all others, icons, a task that is stopped, notifications |
+| [navidrome](../examples/navidrome) | A player for a music server: signing in, music that is loaded ahead, photos in a form, buttons with only an icon, a window of frost with two sizes |
 | [widgets](../examples/widgets) | Windows on the desktop, menus, one file for each part |
 | [pixels](../examples/pixels) | Drawing with the mouse, buffers and pictures, writing a PNG file |
 | [merchant](../examples/merchant) | `layout`: a menu as in a game, with pictures, bars, a list that scrolls, and buttons |

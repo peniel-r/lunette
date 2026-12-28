@@ -21,6 +21,25 @@ static void check_style(const Style *style, uint32_t accent, bool is_dark) {
     }
 }
 
+// What is behind it can be black or white
+static void check_frost(const Style *style, uint32_t accent) {
+    const uint32_t BEHIND[] = { 0xFF000000, 0xFFFFFFFF };
+    Style          frost = style_on_frost(*style, true), opaque = style_on_frost(*style, false);
+    char           what[100];
+    float          text = 21, dim = 21, mark = 21;
+    for (int i = 0; i < 2; i++) {
+        uint32_t seen = color_mix(BEHIND[i], frost.background | 0xFF000000, (float)(frost.background >> 24) / 255);
+        text          = fminf(text, color_contrast(style->text, seen));
+        dim           = fminf(dim, color_contrast(frost.dim, seen));
+        mark          = fminf(mark, color_contrast(frost.mark, seen));
+    }
+    snprintf(what, sizeof(what), "#%06x %s: %.2f %.2f %.2f", accent & 0xFFFFFF, style->is_dark ? "dark" : "light",
+             (double)text, (double)dim, (double)mark);
+    if (text < 4.5f || dim < 4.5f || mark < 3 || opaque.background >> 24 != 255) {
+        check(false, "everyone can read it on frost", what);
+    }
+}
+
 static void check_colors(void) {
     static const uint32_t ACCENTS[] = { 0xFF0078D4, 0xFFFFFFFF, 0xFF000000, 0xFF808080, 0xFFFFFF00, 0xFFFFB900,
                                         0xFF00FF00, 0xFFFF0000, 0xFF0000FF, 0xFF107C10, 0xFFE3008C, 0xFF4C4A48 };
@@ -29,12 +48,14 @@ static void check_colors(void) {
         for (int is_dark = 0; is_dark < 2; is_dark++) {
             Style style = style_make(ACCENTS[i], ACCENTS[i], is_dark == 1);
             check_style(&style, ACCENTS[i], is_dark == 1);
+            check_frost(&style, ACCENTS[i]);
         }
     }
     for (uint32_t i = 0; i < 4096; i += 7) {
         uint32_t accent = 0xFF000000 | (i >> 8) * 0x110000 | (i >> 4 & 15) * 0x1100 | (i & 15) * 0x11;
         Style    style  = style_make(accent, accent, i % 2 == 0);
         check_style(&style, accent, i % 2 == 0);
+        check_frost(&style, accent);
     }
     check(g_failures == before, "texts and marks can be read with any accent color", "see above");
     Style light = style_make(0xFF3D89E5, 0xFF3D89E5, false), dark = style_make(0xFF3D89E5, 0xFF3D89E5, true);
@@ -165,7 +186,29 @@ static CallStatus test_knob(Call *call) {
     return CALL_OK;
 }
 
+// Colors that nothing else has for a window of frost, whatever Windows can do here
+static CallStatus test_frost(Call *call) {
+    Window *window            = newest(call);
+    Style   style             = window->ui->style;
+    style.frost               = 0xFF0000FF;
+    style.pastel              = 0xFF203040;
+    style.text                = 0xFFFFFFFF;
+    style.is_contrast         = false;
+    window->style             = style_on_frost(style, call->arguments[0].boolean);
+    window->ui->motion        = call->arguments[1].boolean ? 1 : -1;
+    window->style.is_contrast = call->arguments[2].boolean;
+    return CALL_OK;
+}
+
+// Of the last pixel that was read from here
+static CallStatus test_alpha(Call *call) {
+    call->result = value_integer(pixel_at((int)call->arguments[0].integer, (int)call->arguments[1].integer)[3]);
+    return CALL_OK;
+}
+
 static const Function FUNCTIONS[] = {
+    { "frost", test_frost, "clear: boolean, motion: boolean, contrast: boolean", "", nullptr, "." },
+    { "alpha", test_alpha, "x: integer, y: integer", "integer", nullptr, "." },
     { "look", test_look, "contrast: boolean, motion: boolean", "", nullptr, "." },
     { "point", test_point, "text: string, x: number, y: number", "", nullptr, "." },
     { "press", test_press, "on: boolean", "", nullptr, "." },
@@ -261,6 +304,32 @@ static const Script SCRIPTS[] = {
     { "a field is deeper, a button is not",
       "local w = open { ui.input { text = '' }, ui.button { text = 'a' } } test.look(false, false) test.draw(0) "
       "same(test.pixel('#10', 100, 5), '#102030') same(test.pixel('a', 8, 8), '#000000') w:close()",
+      nullptr },
+    { "a button that is on has the accent color, and fades to it",
+      "local b = ui.button { label = 'b', on = false } local w = open { b } test.look(false, true) test.draw(0) "
+      "test.draw(1) same(test.pixel('#4', 8, 8), '#000000') b:set_on(true)\n"
+      "assert(test.draw(0.04)) local midway = tonumber(test.pixel('#4', 8, 8):sub(4, 5), 16) assert(midway > 20 and "
+      "midway < 235, midway) for _ = 1, 3 do test.draw(1) end same(test.pixel('#4', 8, 8), '#00ff00')\n"
+      "b:set_disabled(true) test.draw(0) same(test.pixel('#4', 8, 8), '#000000') w:close()",
+      nullptr },
+    { "frost lets a little through, and content on it nothing",
+      "local w = open({ ui.space(40), ui.column({ ui.label { text = 'a' } }, { material = 'pastel', padding = 16 }), "
+      "ui.space(40) }, { frame = false, material = 'frost', width = 200, padding = 0 })\n"
+      "for _, clear in ipairs { true, false } do test.frost(clear, false, false) test.draw(0) "
+      "same(test.pixel('#0', 100, 20), clear and '#0000eb' or '#0000ff')\n"
+      "same(test.pixel('a', 100, 5), '#203040') local s = w:place()[3] // 200 same(test.alpha(100 * s, 20 * s), clear "
+      "and 235 or 255) same(test.alpha(100 * s, 60 * s), 255)\n"
+      "assert(test.pixel('#0', 100, 0) ~= test.pixel('#0', 100, 5), 'no edge') end w:close()",
+      nullptr },
+    { "a window that waits for an answer steps back",
+      "local w = open({ ui.column({ ui.label { text = 'a' } }, { material = 'pastel', padding = 40 }) }, { frame = "
+      "false, material = 'frost', width = 200, padding = 0 })\n"
+      "test.frost(true, true, false) test.draw(0) test.draw(1) same(test.pixel('a', 80, 5), '#203040') "
+      "test.message(0x0A, 0, 0) wait() assert(test.draw(0.04)) test.draw(1) assert(not test.draw(1))\n"
+      "same(test.pixel('a', 80, 5), '#0d13b3') test.message(0x0A, 1, 0) wait() test.draw(1) assert(not test.draw(1)) "
+      "same(test.pixel('a', 80, 5), '#203040')\n"
+      "test.frost(false, false, true) test.message(0x0A, 0, 0) wait() test.draw(0) same(test.pixel('a', 80, 5), "
+      "'#203040') w:close()",
       nullptr },
     { "a contrast theme has no half colors",
       "local w = open { ui.button { text = 'a' }, ui.list { label = 'l', items = { 'a', 'b' } } } test.look(true, "

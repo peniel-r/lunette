@@ -211,6 +211,20 @@ static CallStatus ui_icon(Call *call) {
     return finish(call, icon, set_text(icon, &icon->text, &fields[LABEL]));
 }
 
+// ---- Materials
+
+// 1 for the second one, 0 for the first one or none, -1 after a mistake
+static int read_material(Call *call, const Value *value, const char *first, const char *second) {
+    if (value->kind != VALUE_TEXT || text_equals(value->text, first)) {
+        return 0;
+    }
+    if (second != nullptr && text_equals(value->text, second)) {
+        return 1;
+    }
+    call_misuse(call, second != nullptr ? "material must be '%s' or '%s'" : "material must be '%s'", first, second);
+    return -1;
+}
+
 // ---- Groups
 
 static bool add_all(Call *call, Control *group, const Value *children) {
@@ -226,15 +240,19 @@ static bool add_all(Call *call, Control *group, const Value *children) {
 }
 
 static CallStatus create_group(Call *call, ControlKind kind) {
-    enum { GAP, PADDING, SCROLL, OWN };
+    enum { GAP, PADDING, SCROLL, MATERIAL, OWN };
     static const Value NOTHING[OWN + MENU + 1] = {};
     const Value       *fields = call->arguments[1].kind == VALUE_RECORD ? call->arguments[1].list.items : NOTHING;
     Control           *group  = begin(call, kind, fields + OWN);
     if (group == nullptr) {
         return CALL_MISUSE;
     }
-    group->gap     = 12;
-    group->scrolls = kind == CONTROL_COLUMN && is_true(&fields[SCROLL]);
+    if (read_material(call, &fields[MATERIAL], "pastel", nullptr) < 0) {
+        return refuse(group, CALL_MISUSE);
+    }
+    group->is_pastel = fields[MATERIAL].kind == VALUE_TEXT;
+    group->gap       = 12;
+    group->scrolls   = kind == CONTROL_COLUMN && is_true(&fields[SCROLL]);
     if (kind == CONTROL_ROW && is_true(&fields[SCROLL])) {
         return refuse(group, call_misuse(call, "only a column can scroll"));
     }
@@ -329,18 +347,27 @@ static CallStatus ui_label(Call *call) {
     return finish(call, label, set_text(label, &label->text, &fields[TEXT]));
 }
 
+// Nobody could tell what it does: there would be nothing to read and nothing to hear
+static const char NAMELESS[] = "a button without a text needs a label";
+
 static CallStatus ui_button(Call *call) {
-    enum { TEXT, ICON_OF, ON_CLICK, DEFAULT, CANCEL, OWN };
+    enum { TEXT, LABEL, ICON_OF, ON_CLICK, ON, DEFAULT, CANCEL, OWN };
     const Value *fields = call->arguments[0].list.items;
     Control     *button = begin(call, CONTROL_BUTTON, fields + OWN);
     if (button == nullptr) {
         return CALL_MISUSE;
     }
+    if (fields[TEXT].kind != VALUE_TEXT && (fields[LABEL].kind != VALUE_TEXT || fields[LABEL].text.length == 0)) {
+        return refuse(button, call_misuse(call, "%s", NAMELESS));
+    }
+    button->has_state  = fields[ON].kind == VALUE_BOOLEAN;
+    button->is_on      = is_true(&fields[ON]);
     button->on_use     = callback_of(&fields[ON_CLICK]);
     button->is_default = is_true(&fields[DEFAULT]);
     button->is_cancel  = is_true(&fields[CANCEL]);
     set_icon(button, &fields[ICON_OF]);
-    return finish(call, button, set_text(button, &button->text, &fields[TEXT]));
+    return finish(call, button,
+                  set_text(button, &button->text, &fields[TEXT]) && set_text(button, &button->hint, &fields[LABEL]));
 }
 
 static CallStatus create_mark(Call *call, ControlKind kind) {
@@ -653,7 +680,7 @@ static bool is_edit(const Control *control) {
 }
 
 static bool is_mark(const Control *control) {
-    return control->kind == CONTROL_SWITCH || control->kind == CONTROL_CHECK;
+    return control->kind == CONTROL_SWITCH || control->kind == CONTROL_CHECK || control->has_state;
 }
 
 static bool has_items(const Control *control) {
@@ -689,6 +716,22 @@ static CallStatus control_set_text(Call *call) {
         edit_point(&control->edit, 0, false);
     }
     control_edited(control, true);
+    return CALL_OK;
+}
+
+static CallStatus control_set_label(Call *call) {
+    Control *button = self(call);
+    Text     label  = call->arguments[1].text;
+    if (button->kind != CONTROL_BUTTON) {
+        return lacks(call, "label that can be replaced");
+    }
+    if (label.length == 0 && button->text.length == 0) {
+        return call_misuse(call, "%s", NAMELESS);
+    }
+    if (!wide_text_set(call->app, &button->hint, label)) {
+        return call_misuse(call, "no memory for the label");
+    }
+    control_changed(button, true);
     return CALL_OK;
 }
 
@@ -1008,7 +1051,8 @@ static CallStatus ui_window(Call *call) {
         THROUGH,
         BACKGROUND,
         RADIUS,
-        ON_MOVE
+        ON_MOVE,
+        MATERIAL
     };
     const Value  *fields  = call->arguments[0].list.items;
     WindowOptions options = { .title            = fields[TITLE].text,
@@ -1028,6 +1072,20 @@ static CallStatus ui_window(Call *call) {
     }
     if (options.has_background && !color_read(fields[BACKGROUND].text, &options.background)) {
         return call_misuse(call, "%s", COLOR_REASON);
+    }
+    int material = read_material(call, &fields[MATERIAL], "pastel", "frost");
+    if (material < 0) {
+        return CALL_MISUSE;
+    }
+    options.is_frost = material == 1;
+    if (options.is_frost && options.has_frame) {
+        return call_misuse(call, "a window of frost has no frame: say frame = false");
+    }
+    if (fields[MATERIAL].kind == VALUE_TEXT && options.has_background) {
+        return call_misuse(call, "a window has a material or a background");
+    }
+    if (options.is_frost && fields[RADIUS].kind != VALUE_NUMBER) {
+        options.radius = 8; // As all windows of Windows
     }
     options.is_in_taskbar =
         fields[TASKBAR].kind == VALUE_BOOLEAN ? fields[TASKBAR].boolean : options.layer != LAYER_DESKTOP;
@@ -1167,7 +1225,7 @@ static const RecordType RECORDS[] = {
     { "WindowOptions",
       "title: string, width?: number, height?: number, resizable?: boolean, padding?: number, on_close?: function, "
       "menus?: MenuItem[], frame?: boolean, x?: integer, y?: integer, layer?: string, taskbar?: boolean, "
-      "click_through?: boolean, background?: string, radius?: number, on_move?: function",
+      "click_through?: boolean, background?: string, radius?: number, on_move?: function, material?: string",
       "Sizes are in units of 1/96 inch, without the frame. Without them, the window is as large as it needs to be. "
       "`padding` is the space around all controls, 16 if nothing else is said: 0 lets a canvas fill the window. With "
       "`on_close`, the window does not close by itself when the user wants that: call `close`. The items of `menus` "
@@ -1182,20 +1240,31 @@ static const RecordType RECORDS[] = {
       "for above all others, or \"desktop\" for behind them: there it stays when Windows shows the desktop, and it "
       "does "
       "not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all "
-      "but those on the desktop. With `click_through` the mouse reaches what is behind it." },
+      "but those on the desktop. With `click_through` the mouse reaches what is behind it.\n\n"
+      "`material` is \"pastel\" for a surface with a little of the accent color, as all windows have it, or \"frost\" "
+      "for what floats above others: what is behind it shows through a little, blurred. That needs `frame = false`, "
+      "and `radius` is 0, 4 or 8 there, 8 if nothing else is said. Without transparency effects in Windows, frost is "
+      "opaque." },
     { "MenuItem",
       "text?: string, key?: string, on_click?: function, disabled?: boolean, checked?: boolean, items?: MenuItem[]",
       "Without a text it is a line. `key` is like \"Ctrl+S\", \"Ctrl+Shift+Z\" or \"F5\", and works everywhere in the "
       "window. `items` open next to it." },
-    { "GroupOptions", "gap?: number, padding?: number, scroll?: boolean, " COMMON,
-      "`gap` is between the controls, 12 if not given, `padding` around all of them." },
+    { "GroupOptions", "gap?: number, padding?: number, scroll?: boolean, material?: string, " COMMON,
+      "`gap` is between the controls, 12 if not given, `padding` around all of them. With `material = \"pastel\"` the "
+      "group is opaque, for content in a window of frost: let it reach the edges, with `padding = 0` for the window." },
     { "LabelOptions", "text: string, style?: string, size?: number, color?: string, align?: string, " COMMON,
       "`style` is \"plain\", \"dim\", \"strong\" or \"title\". `size` is for the text, which has 14 otherwise. `align` "
       "is "
       "\"left\", \"center\" or \"right\". A contrast theme of Windows decides all colors by itself." },
-    { "ButtonOptions", "text: string, icon?: Icon, on_click?: function, default?: boolean, cancel?: boolean, " COMMON,
-      "`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the "
-      "one for `cancel`." },
+    { "ButtonOptions",
+      "text?: string, label?: string, icon?: Icon, on_click?: function, on?: boolean, default?: boolean, cancel?: "
+      "boolean, " COMMON,
+      "`icon` stands before the text. Without a text there is only the icon, and the button needs a `label`: it "
+      "appears "
+      "next to the mouse, and blind users hear it. Enter presses the `default` button from anywhere in the window, and "
+      "Escape the one for `cancel`.\n\n"
+      "With `on`, true or false, the button stands for something that is on or off, and has the accent color while it "
+      "is on. A click does not change that by itself: call `set_on`." },
     { "IconOptions", "icon: Icon, label?: string, size?: number, color?: string, " COMMON,
       "`size` is the width and the height, 16 if nothing else is said; icons for more than one size have a file for "
       "each. `color` replaces `currentColor` in the file, which otherwise is that of texts. `label` tells blind users "
@@ -1324,8 +1393,11 @@ static const Function FUNCTIONS[] = {
       "Changes the color of a label, progress, ring, graph or icon. Without one, it is that of the theme." },
     { "Control:set_icon", control_set_icon, "icon?: Icon", "", nullptr,
       "Changes the icon of a button or an icon. Without one, there is none." },
-    { "Control:is_on", control_is_on, "", "boolean", nullptr, "Whether a switch or check is on." },
-    { "Control:set_on", control_set_on, "on: boolean", "", nullptr, "Turns a switch or check on or off." },
+    { "Control:set_label", control_set_label, "label: string", "", nullptr, "Replaces the `label` of a button." },
+    { "Control:is_on", control_is_on, "", "boolean", nullptr,
+      "Whether a switch or check is on, or a button that was created with `on`." },
+    { "Control:set_on", control_set_on, "on: boolean", "", nullptr,
+      "Turns a switch, a check or such a button on or off." },
     { "Control:selected", control_selected, "", "integer?", nullptr,
       "Gives the number of the item, row or page that is selected, from 1." },
     { "Control:select", control_set_selected, "index?: integer", "", nullptr,

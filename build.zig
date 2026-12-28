@@ -19,6 +19,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/base/error.c",
     "src/base/log.c",
     "src/base/wide.c",
+    "src/platform/backdrop.c",
     "src/platform/container.c",
     "src/platform/file.c",
     "src/platform/gamepads.c",
@@ -70,6 +71,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/ui/menu.c",
     "src/ui/parts.c",
     "src/ui/style.c",
+    "src/ui/tip.c",
     "src/ui/window.c",
     "src/modules/audio.c",
     "src/modules/buffer.c",
@@ -102,6 +104,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/base/log.h",
     "src/base/text.h",
     "src/base/wide.h",
+    "src/platform/backdrop.h",
     "src/platform/container.h",
     "src/platform/file.h",
     "src/platform/gamepads.h",
@@ -304,7 +307,7 @@ pub fn build(b: *std.Build) void {
     says_version.addArg("version");
     says_version.expectStdOutEqual("lunette " ++ version ++ "\n");
     test_step.dependOn(&says_version.step);
-    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "navidrome", "7 files are" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));

@@ -202,6 +202,11 @@ static void draw_scroll_bar(const Canvas *c, Control *control) {
 
 // ---- Controls
 
+// The main button, and one that is on
+static bool is_filled(const Control *control, State state) {
+    return control->kind == CONTROL_BUTTON && state.is_enabled && (control->is_default || control->is_on);
+}
+
 typedef struct {
     uint32_t color;
     bool     is_only; // Also instead of the colors in the file, which nobody has chosen for what is behind it now
@@ -209,7 +214,7 @@ typedef struct {
 
 static IconLook icon_look(const Canvas *c, const Control *control, State state) {
     const Style *style      = c->style;
-    bool         on_accent  = control->kind == CONTROL_BUTTON && control->is_default && state.is_enabled;
+    bool         on_accent  = is_filled(control, state);
     bool         has_chosen = control->has_color && state.is_enabled && !style->is_contrast;
     return (IconLook){ .color   = on_accent    ? style->on_accent
                                   : has_chosen ? control->color
@@ -249,14 +254,15 @@ static void draw_face(const Canvas *c, Control *control, State state, uint32_t c
 }
 
 static void draw_button(const Canvas *c, Control *control, State state) {
-    const Style *style = c->style;
-    if (control->is_default && state.is_enabled) {
-        surface_fill(c->surface, control->box, RADIUS, style->accent);
-        draw_light(c, control, control->box, RADIUS);
-    } else {
+    float on = !state.is_enabled ? 0 : control->is_default ? 1 : control->motion.on;
+    if (on < 1) {
         draw_plate(c, control, control->box, false);
     }
-    draw_face(c, control, state, control->is_default && state.is_enabled ? style->on_accent : text_color(c, state));
+    if (on > 0) {
+        surface_fill(c->surface, control->box, RADIUS, with_opacity(c->style->accent, on));
+        draw_light(c, control, control->box, RADIUS);
+    }
+    draw_face(c, control, state, is_filled(control, state) ? c->style->on_accent : text_color(c, state));
     draw_focus(c, control, control->box, RADIUS);
 }
 
@@ -524,11 +530,28 @@ static void draw_menu(const Canvas *c, Control *control, State state) {
     draw_focus(c, control, shrink(control->box, 5), RADIUS_SMALL);
 }
 
+// Content in a window of frost. The lines are where it ends inside of the window
+static void draw_group(const Canvas *c, const Control *group) {
+    const Box box = group->box, all = c->window->root->box;
+    if (!group->is_pastel) {
+        return;
+    }
+    surface_fill(c->surface, box, 0, c->style->pastel);
+    if (box.y > all.y) {
+        surface_fill(c->surface, (Box){ box.x, box.y, box.width, 1 }, 0, c->style->border);
+    }
+    if (box.y + box.height < all.y + all.height) {
+        surface_fill(c->surface, (Box){ box.x, box.y + box.height - 1, box.width, 1 }, 0, c->style->border);
+    }
+}
+
 static void draw_control(const Canvas *c, Control *control) {
     State state = state_of(c, control);
     switch (control->kind) {
         case CONTROL_COLUMN:
         case CONTROL_ROW:
+            draw_group(c, control);
+            break;
         case CONTROL_SPACE:
             break;
         case CONTROL_CANVAS: // The GPU does what is in it
@@ -605,11 +628,31 @@ static void draw_tree(const Canvas *c, Control *control) {
     }
 }
 
+// Pushes the content back while a question is open: 40% of it are left (AppDesign, M6). True if it has not arrived
+static bool draw_veil(const Canvas *c, float radius, float seconds) {
+    constexpr float STRENGTH = 0.6f;
+    Window         *window   = c->window;
+    bool            is_on    = window->is_waiting && !c->style->is_contrast;
+    window->veil             = seconds < 0 ? (is_on ? 1 : 0) : fade_step(window->veil, is_on, seconds);
+    if (window->veil > 0) {
+        surface_fill(c->surface, window->root->box, radius,
+                     with_opacity(c->style->background, STRENGTH * window->veil));
+    }
+    return window->veil != (is_on ? 1 : 0);
+}
+
+// Keeps frost apart from what is behind it
+static void draw_edge(const Canvas *c) {
+    constexpr float OPACITY = 0.2f;
+    surface_outline(c->surface, c->window->root->box, c->window->radius, 1,
+                    c->style->is_contrast ? c->style->border : with_opacity(c->style->text, OPACITY));
+}
+
 bool window_draw(Window *window) {
     constexpr float FIRST_FRAME = 1.0f / 60; // Of a motion. Until now nothing was drawn, however long that was
     Canvas          canvas      = { window, window->surface, &window->style, window->ui };
     uint32_t        background  = canvas.style->background;
-    bool            is_round    = window->radius > 0 && !window->has_frame;
+    bool            is_round    = window->radius > 0 && !window->has_frame && !window->is_frost; // Windows cuts
     float           seconds     = (float)seconds_since(&window->drawn_at);
     seconds                     = !wants_motion(&canvas) ? -1 : window->is_moving ? seconds : FIRST_FRAME;
     window->is_moving           = false;
@@ -626,5 +669,9 @@ bool window_draw(Window *window) {
         surface_fill(window->surface, window->root->box, window->radius, background);
     }
     draw_tree(&canvas, window->root);
+    window->is_moving = draw_veil(&canvas, is_round ? window->radius : 0, seconds) || window->is_moving;
+    if (window->is_frost) {
+        draw_edge(&canvas);
+    }
     return surface_end(window->surface);
 }

@@ -1,0 +1,5 @@
+name = "navidrome"
+
+[capabilities]
+"audio.play" = true
+"net.http" = ["http://192.168.1.10:4533"] # Put your own server here. The first one is suggested when you sign in

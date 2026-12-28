@@ -1098,6 +1098,8 @@ function Window:close() end
 `x` and `y` are where its left top corner is, in pixels as `system.monitors` tells them. Without them it is in the middle. One that would be on no monitor comes to the nearest one. `on_move` gets both after the user has moved it.
 
 With `frame = false` it has no title and no border, and `radius` makes its corners round. The user moves it by any place where no control is. A `background` such as `#10182080` lets half of what is behind it through, and decides whether texts are light or dark; a contrast theme of Windows ignores it. `layer` is "normal", "top" for above all others, or "desktop" for behind them: there it stays when Windows shows the desktop, and it does not take the keyboard when it opens. `taskbar` is whether the taskbar and Alt+Tab show it, which is so for all but those on the desktop. With `click_through` the mouse reaches what is behind it.
+
+`material` is "pastel" for a surface with a little of the accent color, as all windows have it, or "frost" for what floats above others: what is behind it shows through a little, blurred. That needs `frame = false`, and `radius` is 0, 4 or 8 there, 8 if nothing else is said. Without transparency effects in Windows, frost is opaque.
 ---@class WindowOptions
 ---@field title string
 ---@field width? number
@@ -1115,6 +1117,7 @@ With `frame = false` it has no title and no border, and `radius` makes its corne
 ---@field background? string
 ---@field radius? number
 ---@field on_move? function
+---@field material? string
 
 ---Without a text it is a line. `key` is like "Ctrl+S", "Ctrl+Shift+Z" or "F5", and works everywhere in the window. `items` open next to it.
 ---@class MenuItem
@@ -1125,11 +1128,12 @@ With `frame = false` it has no title and no border, and `radius` makes its corne
 ---@field checked? boolean
 ---@field items? MenuItem[]
 
----`gap` is between the controls, 12 if not given, `padding` around all of them.
+---`gap` is between the controls, 12 if not given, `padding` around all of them. With `material = "pastel"` the group is opaque, for content in a window of frost: let it reach the edges, with `padding = 0` for the window.
 ---@class GroupOptions
 ---@field gap? number
 ---@field padding? number
 ---@field scroll? boolean
+---@field material? string
 ---@field width? number
 ---@field height? number
 ---@field grow? boolean
@@ -1151,11 +1155,15 @@ With `frame = false` it has no title and no border, and `radius` makes its corne
 ---@field hidden? boolean
 ---@field menu? MenuItem[]
 
----`icon` stands before the text. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+---`icon` stands before the text. Without a text there is only the icon, and the button needs a `label`: it appears next to the mouse, and blind users hear it. Enter presses the `default` button from anywhere in the window, and Escape the one for `cancel`.
+
+With `on`, true or false, the button stands for something that is on or off, and has the accent color while it is on. A click does not change that by itself: call `set_on`.
 ---@class ButtonOptions
----@field text string
+---@field text? string
+---@field label? string
 ---@field icon? Icon
 ---@field on_click? function
+---@field on? boolean
 ---@field default? boolean
 ---@field cancel? boolean
 ---@field width? number
@@ -1558,11 +1566,15 @@ function Control:set_color(color) end
 ---@param icon? Icon
 function Control:set_icon(icon) end
 
----Whether a switch or check is on.
+---Replaces the `label` of a button.
+---@param label string
+function Control:set_label(label) end
+
+---Whether a switch or check is on, or a button that was created with `on`.
 ---@return boolean
 function Control:is_on() end
 
----Turns a switch or check on or off.
+---Turns a switch, a check or such a button on or off.
 ---@param on boolean
 function Control:set_on(on) end
 

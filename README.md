@@ -50,6 +50,7 @@ lunette run examples/processes               # which programs are running
 lunette run examples/weather                 # the forecast from a web service
 lunette run examples/pc                      # monitors, drives, power and devices
 lunette run examples/focus                   # a timer in a small window above all others
+lunette run examples/navidrome               # plays music from your own Navidrome server
 lunette run examples/pixels                  # draws pixel art, and saves it as PNG
 lunette run examples/merchant                # a shop as in a game, made of boxes that arrange themselves
 lunette run examples/board                   # cards that are dragged between columns

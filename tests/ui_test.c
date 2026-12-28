@@ -1,6 +1,8 @@
 // Windows and controls, on a desktop that nobody sees. A module for the tests does what the user would
 #include "window_test.h"
 
+#include <commctrl.h>
+
 // The text of the control that has the focus
 static CallStatus test_focus(Call *call) {
     const Control *focus = newest(call)->focus;
@@ -119,7 +121,31 @@ static CallStatus test_is_dark(Call *call) {
     return CALL_OK;
 }
 
+// What Windows would show next to the pointer in the middle of a control. Not by a message: Windows would say that the
+// mouse has left
+static CallStatus test_tip(Call *call) {
+    Window  *window     = newest(call);
+    Control *control    = find(call, call->arguments[0].text);
+    wchar_t  shown[100] = L"";
+    if (control == nullptr) {
+        return call_misuse(call, "it is not there");
+    }
+    window_update(window);
+    float x = control->box.x + control->box.width / 2, y = control->box.y + control->box.height / 2;
+    window_mouse_move(window, x, y);
+    tip_follow(window, WM_MOUSEMOVE, 0, point_of(window, x, y));
+    if (window->tip != nullptr && SendMessageW(window->tip, TTM_GETTOOLCOUNT, 0, 0) > 0) {
+        TTTOOLINFOW tool = {
+            .cbSize = offsetof(TTTOOLINFOW, lpReserved), .hwnd = window->handle, .uId = 1, .lpszText = shown
+        };
+        SendMessageW(window->tip, TTM_GETTEXTW, 100, (LPARAM)&tool);
+        call->result = value_text(wide_to_text(&call->app->call, shown, wcslen(shown)));
+    }
+    return CALL_OK;
+}
+
 static const Function FUNCTIONS[] = {
+    { "tip", test_tip, "text: string", "string?", nullptr, "." },
     { "kind", test_kind, "", "integer", nullptr, "." },
     { "raise", test_raise, "", "boolean", nullptr, "." },
     { "is_dark", test_is_dark, "", "boolean", nullptr, "." },
@@ -226,6 +252,25 @@ static const Script SCRIPTS[] = {
       "test.key 'Tab' test.key 'Space' same(c:is_on(), false) s:set_on(true) wait() same(on, false) same(s:is_on(), "
       "true) w:close()",
       nullptr },
+    { "a button with only an icon has a label",
+      "local n = 0 local b = ui.button { label = 'Shuffle', on_click = function() n = n + 1 end } local w = open { b, "
+      "ui.button { text = 'a' } }\n"
+      "local box = test.box '#4' same(box[3], box[4]) same(test.tip '#4', 'Shuffle') b:set_label 'Not any more' "
+      "same(test.tip '#4', 'Not any more') same(test.tip 'a', nil)\n"
+      "b:set_label(('ä'):rep(500)) same(test.tip '#4', ('ä'):rep(79)) test.restyle() same(test.tip '#4', "
+      "('ä'):rep(79)) test.click '#4' wait() same(n, 1)\n"
+      "b:set_text 'b' assert(test.box('b')[3] == 80) b:set_label '' same(test.tip 'b', nil) w:close()",
+      nullptr },
+    { "a button that is on or off",
+      "local b b = ui.button { text = 'b', on = false, on_click = function() b:set_on(not b:is_on()) end } local w = "
+      "open { b } same(b:is_on(), false) test.click 'b' wait() same(b:is_on(), true)\n"
+      "test.key 'Space' wait() same(b:is_on(), false) w:close()",
+      nullptr },
+    { "a button that says nothing", "ui.button {}", "a button without a text needs a label" },
+    { "with an empty label", "ui.button { label = '' }", "a button without a text needs a label" },
+    { "that loses its label", "ui.button { label = 'a' }:set_label ''", "a button without a text needs a label" },
+    { "a button without a state", "ui.button { text = 'a' }:set_on(true)", "a button has no state" },
+    { "a label of what has none", "ui.label { text = 'a' }:set_label 'b'", "a label has no label" },
     { "a slider",
       "local v local s = ui.slider { label = 'S', min = 10, max = 20, step = 2, value = 13, on_change = function(x) v "
       "= x end }\n"
@@ -488,6 +533,18 @@ static const Script SCRIPTS[] = {
       "'Enter' time.sleep(0.2) assert(got == 'y' or got == 'yy', got)\n"
       "w:set_menu() test.right_click 'a' time.sleep(0.05) w:close()",
       nullptr },
+    { "a window of frost",
+      "for radius, _ in pairs { [0] = 1, [3] = 1, [8] = 1, [90] = 1 } do local w = open({ ui.column({ ui.input { label "
+      "= "
+      "'a' } }, { material = 'pastel' }) }, { frame = false, material = 'frost', radius = radius })\n"
+      "test.message(0x86, 0, 0) wait() test.restyle() test.click 'a' wait() test.message(0x1A, 0, 0) wait() "
+      "same(w:is_open(), true) w:close() end open({}, { material = 'pastel' }):close()",
+      nullptr },
+    { "frost with a frame", "ui.window { title = '', material = 'frost' }", "a window of frost has no frame" },
+    { "frost with a background", "ui.window { title = '', frame = false, material = 'frost', background = '#102030' }",
+      "a material or a background" },
+    { "a wrong material", "ui.window { title = '', material = 'wood' }", "material must be 'pastel' or 'frost'" },
+    { "a wrong material of a group", "ui.row({}, { material = 'frost' })", "material must be 'pastel'" },
     { "a wrong layer", "ui.window { title = '', layer = 'back' }", "layer must be 'normal', 'top' or 'desktop'" },
     { "a wrong layer later", "open {}:set_layer('back')", "layer must be 'normal', 'top' or 'desktop'" },
     { "a wrong background", "ui.window { title = '', background = 'black' }", "a color is like" },
@@ -586,8 +643,9 @@ int main(int argc, char **argv) {
     static const Package PACKAGE = { .name = "ui-test" };
     static const char    CODE[] =
         "local b b = ui.button { text = 'a', on_click = function() b:close() end }\n"
-        "local w = assert(ui.window({ title = 'x' }, { b, ui.editor {}, ui.list { items = { 'a' } } }))\n"
-        "time.sleep(0) w:close() collectgarbage()";
+        "local w = assert(ui.window({ title = 'x', frame = false, material = 'frost' }, { b, ui.editor {}, ui.list { "
+        "items = { 'a' } }, ui.button { label = 'c' } }))\n"
+        "test.tip 'a' time.sleep(0) w:close() collectgarbage()";
     static const Module *const ALL[] = { &ASYNC_MODULE, &TEST_MODULE, &TIME_MODULE, &UI_MODULE };
     constexpr size_t           COUNT = sizeof(SCRIPTS) / sizeof(SCRIPTS[0]);
     static Script              all[COUNT];

@@ -135,6 +135,9 @@ static float find_natural_width(Control *control) {
         case CONTROL_LABEL:
             return text_width(control);
         case CONTROL_BUTTON:
+            if (control->text.length == 0 && control->hint.length > 0) { // Only an icon, on a square
+                return most(ceilf(control_icon_width(control)) + 16, ui_row_height(control->ui));
+            }
             return most(ceilf(control_icon_width(control)) + text_width(control) + 28, 80);
         case CONTROL_MENU:
             return text_width(control) + 20;

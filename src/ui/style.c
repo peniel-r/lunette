@@ -112,6 +112,8 @@ static uint32_t stand_out(uint32_t color, uint32_t from, bool is_dark) {
 static Style contrast_style(void) {
     uint32_t text = system_color(COLOR_WINDOWTEXT), background = system_color(COLOR_WINDOW);
     return (Style){ .background   = background,
+                    .pastel       = background,
+                    .frost        = background,
                     .text         = text,
                     .dim          = text,
                     .disabled     = system_color(COLOR_GRAYTEXT),
@@ -150,6 +152,8 @@ Style style_make(uint32_t accent, uint32_t tint, bool is_dark) {
                               .border  = is_dark ? 0x26FFFFFF : 0x26000000,
                               .mark    = from_hsl((Hsl){ from.hue, 0.10f * part, is_dark ? 0.58f : 0.48f }),
                               .is_dark = is_dark };
+    style.pastel          = style.background;
+    style.frost           = from_hsl((Hsl){ from.hue, much, is_dark ? 0.16f : 0.95f });
     style.disabled        = disabled_color(style.text, style.background);
     style.accent          = stand_out(accent | 0xFF000000, is_dark ? style.control : style.field, is_dark);
     style.on_accent    = color_contrast(style.accent, WHITE) >= 4.5f      ? WHITE
@@ -180,6 +184,23 @@ Style style_on(uint32_t background) {
     read_accent(is_dark, &own, &shade);
     Style style      = style_make(shade, background, is_dark); // The tint of the app, not one of Windows next to it
     style.background = background;
+    style.pastel     = background | 0xFF000000;
     style.disabled   = disabled_color(style.text, background);
+    return style;
+}
+
+// Anything can be behind it, so the tint has to do the work: with this much of it, texts can be read on black and on
+// white (AppDesign, M4 and W4)
+Style style_on_frost(Style style, bool is_clear) {
+    constexpr uint32_t TINT     = 0xEB; // 92%
+    constexpr float    STRONGER = 0.1f;
+    if (!style.is_contrast) {
+        style.background = is_clear ? (style.frost & 0xFFFFFF) | TINT << 24 : style.frost;
+        style.disabled   = disabled_color(style.text, style.background);
+    }
+    if (is_clear && !style.is_contrast) { // On black, a light one is darker than any surface
+        style.dim  = color_mix(style.dim, style.text, STRONGER);
+        style.mark = color_mix(style.mark, style.text, STRONGER);
+    }
     return style;
 }

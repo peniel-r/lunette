@@ -1,3 +1,4 @@
+#include "platform/backdrop.h"
 #include "ui/canvas.h"
 
 #include <dwmapi.h>
@@ -93,7 +94,25 @@ static void show_icon(const Window *window) {
 }
 
 static void restyle(Window *window) {
-    window->style = window->has_background ? style_on(window->background) : window->ui->style;
+    window->style    = window->has_background ? style_on(window->background) : window->ui->style;
+    window->is_clear = window->is_frost && !window->style.is_contrast && backdrop_available();
+    if (window->is_frost) {
+        window->style = style_on_frost(window->style, window->is_clear);
+    }
+}
+
+// Only after a change: Windows tells about colors several times, and this waits for the screen
+static void show_backdrop(Window *window) {
+    enum { UNKNOWN, PLAIN, LIGHT, DARK };
+    int wanted = !window->is_clear ? PLAIN : window->style.is_dark ? DARK : LIGHT;
+    if (!window->is_frost || window->backdrop == wanted) {
+        return;
+    }
+    if (window->backdrop > PLAIN) {
+        backdrop_set(window->handle, false, false, window->radius);
+    }
+    backdrop_set(window->handle, window->is_clear, window->style.is_dark, window->radius);
+    window->backdrop = wanted;
 }
 
 void ui_restyle(Ui *ui) {
@@ -104,6 +123,8 @@ void ui_restyle(Ui *ui) {
     for (Window *window = ui->first; window != nullptr; window = window->next) {
         restyle(window);
         show_title_dark(window);
+        show_backdrop(window);
+        tip_restyle(window);
         window_redraw(window, false);
     }
 }
@@ -522,6 +543,15 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
         case WM_DWMCOLORIZATIONCOLORCHANGED:
             ui_restyle(ui);
             return false;
+        case WM_NCACTIVATE: // See backdrop.h
+            if (window->is_clear) {
+                *result = DefWindowProcW(handle, message, TRUE, lparam);
+            }
+            return window->is_clear;
+        case WM_ENABLE: // Dialogs do that to the window they belong to
+            window->is_waiting = wparam == FALSE;
+            window_redraw(window, false);
+            return false;
         case WM_CLOSE:
             if (window->on_close != 0) {
                 event_post(ui->app, window->on_close, &(Value){});
@@ -662,6 +692,10 @@ static LRESULT CALLBACK procedure(HWND handle_, UINT message, WPARAM wparam, LPA
     }
     window->users++; // Anything can close it, and then this goes on with an empty shell
     bool is_done = handle(window, message, wparam, lparam, &result);
+    if (window->handle != nullptr &&
+        ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_MOUSELEAVE)) {
+        tip_follow(window, message, wparam, lparam);
+    }
     window_release(window);
     return is_done ? result : DefWindowProcW(handle_, message, wparam, lparam);
 }
@@ -802,7 +836,8 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
                             .has_frame      = options->has_frame,
                             .has_background = options->has_background,
                             .background     = options->background,
-                            .radius         = options->radius };
+                            .radius         = options->is_frost ? backdrop_radius(options->radius) : options->radius,
+                            .is_frost       = options->is_frost };
         restyle(window);
         window->root    = control_create(ui, CONTROL_COLUMN);
         window->content = content;
@@ -835,6 +870,7 @@ Window *window_create(Ui *ui, const WindowOptions *options, Control *content, Er
     loop_hold(ui->app->loop, 1);
     show_title_dark(window);
     place(window, options);
+    show_backdrop(window);
     window->dpi = (float)GetDpiForWindow(window->handle);
     show_icon(window);
     window->focus = nullptr;
@@ -882,7 +918,8 @@ void window_close(Window *window) {
     leave_window(window->root);
     accessible_close(&window->accessible);
     SetWindowLongPtrW(handle, GWLP_USERDATA, 0); // Nothing more comes from Windows
-    window->handle = nullptr;
+    window->handle = window->tip = nullptr;
+    window->tip_length           = 0;
     window->focus = window->hot = window->dragged = nullptr;
     window->drag                                  = DRAG_NONE;
     surface_destroy(window->surface);
