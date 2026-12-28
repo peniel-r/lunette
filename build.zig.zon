@@ -1,7 +1,7 @@
 .{
     .name = .lunette,
     .fingerprint = 0x851c42290cf942eb, // Changing this has security and trust implications.
-    .version = "0.1.0",
+    .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .lua = .{
