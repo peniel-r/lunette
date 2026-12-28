@@ -22,7 +22,8 @@ static const char USAGE[] =
     "lunette check <folder>             Looks for mistakes in an app without running it\n"
     "lunette doc reference              Writes what scripts can use, as Markdown\n"
     "lunette doc types                  The same for editors, as types\n"
-    "lunette doc shader                 Writes the file that shaders of apps include\n";
+    "lunette doc shader                 Writes the file that shaders of apps include\n"
+    "lunette version                    Says which version this is\n";
 
 // lunette.manifest makes the arguments UTF-8
 int main(int argc, char **argv) {
@@ -55,6 +56,8 @@ int main(int argc, char **argv) {
         ok = reference_write_types(stdout, MODULES, MODULE_COUNT, &error);
     } else if (strcmp(command, "doc") == 0 && argc == 3 && strcmp(what, "shader") == 0) {
         ok = fwrite(SHADER_FILE, 1, sizeof(SHADER_FILE), stdout) == sizeof(SHADER_FILE);
+    } else if (strcmp(command, "version") == 0 && argc == 2) {
+        ok = fputs("lunette " LUNETTE_VERSION "\n", stdout) >= 0; // From build.zig.zon
     } else {
         fputs(USAGE, stderr);
     }

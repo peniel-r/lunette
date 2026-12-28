@@ -1,5 +1,6 @@
 const std = @import("std");
 const sdl = @import("build-support/sdl/windows.zig");
+const version = @import("build.zig.zon").version;
 
 const c_flags = &.{ "-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX" };
 const cpp_flags = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX" };
@@ -239,6 +240,7 @@ pub fn build(b: *std.Build) void {
     });
     lunette.root_module.addIncludePath(b.path("src"));
     lunette.root_module.addCSourceFile(.{ .file = b.path("src/main.c"), .flags = c_flags });
+    lunette.root_module.addCMacro("LUNETTE_VERSION", "\"" ++ version ++ "\"");
     lunette.root_module.addWin32ResourceFile(.{ .file = b.path("src/lunette.rc") });
     lunette.root_module.linkLibrary(core);
     b.installArtifact(lunette);
@@ -298,6 +300,10 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
+    const says_version = b.addRunArtifact(lunette);
+    says_version.addArg("version");
+    says_version.expectStdOutEqual("lunette " ++ version ++ "\n");
+    test_step.dependOn(&says_version.step);
     for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");

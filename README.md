@@ -25,6 +25,16 @@ window = assert(ui.window({ title = "Copy" }, {
 }))
 ```
 
+## Install
+
+Extract the zip of the [latest release](https://github.com/peniel-r/lunette/releases/latest) anywhere, and put that folder on your `PATH`. Or build and install it with PowerShell 7 and [Zig 0.17.1](https://ziglang.org/download/):
+
+```powershell
+./build.ps1 -Install
+```
+
+More in [Install and build](docs/install.md).
+
 ## Run
 
 An app is a folder with `app.toml` and `main.lua`:
@@ -53,6 +63,7 @@ lunette run examples/wmstack                 # talks to WMStack
 
 ## Learn
 
+- [docs/install.md](docs/install.md): how to install, update, remove and build Lunette.
 - [docs/guide.md](docs/guide.md): how to write an app, from the first window to drawing, sound and the web, and which parts of Lua there are.
 - [docs/reference.md](docs/reference.md): every function and every capability.
 - [docs/types.lua](docs/types.lua): the same for editors, see [the guide](docs/guide.md#help-in-the-editor).
