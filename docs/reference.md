@@ -809,13 +809,14 @@ A monitor, in pixels. The part that the taskbar leaves free begins with `work_`.
 
 ### SystemInfo
 
-`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`.
+`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`. Without `has_animations`, everything should change at once: the user has turned them off.
 
 - `build: integer`
 - `language: string`
 - `is_dark: boolean`
 - `is_high_contrast: boolean`
 - `processors: integer`
+- `has_animations: boolean`
 
 ### Reading
 

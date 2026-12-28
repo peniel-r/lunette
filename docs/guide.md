@@ -237,7 +237,7 @@ name:focus()
 - **Size.** Without `width` and `height`, a window is as large as its controls need. In a row, `grow` shares the width that is left, in a column the height. `ui.space()` takes up what is left.
 - **Order of definition.** A function in the options can only use local variables that were declared before, so write `local window` first and set it later.
 - **Changing something from the script** does not call `on_change`.
-- **Colors and fonts** follow Windows. Choose a `color` only for what has a meaning.
+- **Colors and fonts** follow Windows, also its accent color, and hover and switches move as far as Windows allows it. Choose a `color` only for what has a meaning.
 - **Icons** are SVG files, for buttons and on their own. In the file, write `currentColor` instead of a color, and the icon fits to light, dark and disabled by itself:
 
 ```lua
@@ -304,7 +304,7 @@ canvas:focus()
 ```
 
 - Move things by `dt` and not by frames, since screens differ.
-- `animated = false` draws only after `canvas:redraw()`. That is right for everything that is no game, and costs nothing while it rests.
+- `animated = false` draws only after `canvas:redraw()`. That is right for everything that is no game, and costs nothing while it rests. If something moves for a moment, call `canvas:redraw()` in `on_frame` until it has arrived; `system.info().has_animations` says whether the user wants that.
 - `push` and `pop` go around `move`, `rotate`, `scale`, `alpha`, `clip` and `shader`.
 - A canvas costs about 100 MB, because the driver of the graphics card is loaded. For values that change, `ui.graph` and `ui.ring` are enough.
 - After an update of the driver, pictures and shaders are empty. `picture:is_lost()` says so, and then the script creates them again.
@@ -493,7 +493,7 @@ An app cannot tell the difference, except that `data` is another folder and that
 | [widgets](../examples/widgets) | Windows on the desktop, menus, one file for each part |
 | [pixels](../examples/pixels) | Drawing with the mouse, buffers and pictures, writing a PNG file |
 | [merchant](../examples/merchant) | `layout`: a menu as in a game, with pictures, bars, a list that scrolls, and buttons |
-| [board](../examples/board) | `layout` again: cards that are dragged with the mouse, next to an input of a form |
+| [board](../examples/board) | `layout` again: cards that are dragged with the mouse and fly to their place, next to an input of a form. `spring.lua` is for your own apps, too |
 | [beats](../examples/beats) | Sound that a script mixes, in time with what is drawn |
 | [synth](../examples/synth) | Sounds from samples, recording |
 | [comets](../examples/comets) | A game, gamepads |

@@ -43,6 +43,7 @@ Done when everything that waits is asynchronous, and every refusal names the cap
 - [x] Screen readers, contrast themes, light and dark
 - [x] `examples/settings`
 - [x] SVG icons, on buttons and on their own
+- [x] The look of AppDesign: tinted surfaces, fields that are deeper, fades and springs
 - [ ] Try it with a person: Narrator, a real input method, two monitors with different scaling
 
 Done when a settings form can be used with the keyboard, with a screen reader, and on two monitors with different scaling. The tests cover the first two; the development PC has one monitor.

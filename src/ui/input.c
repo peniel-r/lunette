@@ -270,8 +270,13 @@ void window_set_hot(Window *window, Control *control) {
 }
 
 void window_mouse_move(Window *window, float x, float y) {
-    Control *control = window->dragged;
+    Control *control  = window->dragged;
+    window->pointer_x = x;
+    window->pointer_y = y;
     window_set_hot(window, window_at(window, x, y));
+    if (window_hot_part(window) != window->hot_part) {
+        window_redraw(window, false);
+    }
     Control *canvas = control != nullptr ? control : window->hot;
     if (canvas != nullptr && canvas->canvas != nullptr) {
         if (control_is_enabled(canvas)) {
@@ -322,6 +327,26 @@ static size_t row_at(Control *control, float y) {
     float  row   = (y - view.y + control->offset) / list_row_height(control->ui);
     size_t index = y >= view.y && row >= 0 ? (size_t)row + 1 : 0;
     return index <= control_rows(control) ? index : 0;
+}
+
+static size_t tab_at(Control *control, float x, float y) {
+    for (size_t i = 0; i < control->items.count; i++) {
+        Box box = tab_box(control, i);
+        if (x >= box.x && x < box.x + box.width && y < box.y + box.height) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+size_t window_hot_part(Window *window) {
+    Control *control = window->dragged == nullptr ? window->hot : nullptr;
+    if (control == nullptr || !control_is_enabled(control)) {
+        return 0;
+    }
+    return is_list(control)                ? row_at(control, window->pointer_y)
+           : control->kind == CONTROL_TABS ? tab_at(control, window->pointer_x, window->pointer_y)
+                                           : 0;
 }
 
 static void press_edit(Window *window, Control *control, float x, float y, int clicks, bool shift) {
@@ -380,14 +405,9 @@ bool window_mouse_down(Window *window, float x, float y, int clicks, bool shift)
             break;
         }
         case CONTROL_TABS:
-            for (size_t i = 0; i < control->items.count; i++) {
-                Box box = tab_box(control, i);
-                if (x >= box.x && x < box.x + box.width && y < box.y + box.height) {
-                    control_select(control, i + 1);
-                    break;
-                }
-            }
+            control_select(control, tab_at(control, x, y));
             break;
+
         default:
             break;
     }

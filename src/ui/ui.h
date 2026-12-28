@@ -10,6 +10,7 @@
 #include "render/render.h"
 #include "ui/accessible.h"
 #include "ui/edit.h"
+#include "ui/motion.h"
 
 #include <stdlib.h>
 #include <windows.h>
@@ -29,7 +30,8 @@ typedef struct {
 
 typedef struct {
     uint32_t background, text, dim, disabled;
-    uint32_t control, hovered, pressed; // Behind what can be used
+    uint32_t field;                     // Behind what holds input or many things: deeper than the background
+    uint32_t control, hovered, pressed; // Behind what can be clicked
     uint32_t border, mark;              // Around it, and around what is switched on and off
     uint32_t accent, on_accent;
     uint32_t selection, on_selection; // In lists and texts
@@ -48,6 +50,7 @@ typedef struct {
     bool             has_com; // Screen readers need it on this thread
     Window          *first;
     CanvasView      *canvases;
+    int              motion;       // For tests: 1 always, -1 never. 0: as Windows is set
     HWINEVENTHOOK    desktop_hook; // As long as a window is on the desktop
     struct Gpu      *gpu;          // Created with the first frame of a canvas. It stays until the app ends
     struct Clock    *clock;        // As well
@@ -88,6 +91,15 @@ typedef struct {
     float width; // 0: a share of what is left
     bool  is_right;
 } Column;
+
+// How far a control has come on its way to its present state, from 0 to 1
+typedef struct {
+    float    hot, pressed, active, ring, on; // `active` has the focus, and `ring` shows it
+    Spring   knob;                           // Of a switch
+    size_t   part;                           // A row or a tab, from 1
+    float    part_hot;
+    unsigned frame; // When it was drawn, 0: never. If it was not there in the frame before, nothing moves
+} Motion;
 
 struct Control {
     Ui         *ui;
@@ -138,6 +150,7 @@ struct Control {
     Image   *drawing; // Of `icon`, in this size and color
     int      drawing_px;
     uint32_t drawing_color;
+    Motion   motion;
 };
 
 typedef enum {
@@ -179,6 +192,11 @@ struct Window {
     bool     alt_alone; // Alt was pressed, and nothing else since
     wchar_t  half;      // The first unit of a character
     LPARAM   key_data;  // Of the message for window_key: which key it is, by its place
+    float    pointer_x, pointer_y;
+    size_t   hot_part;  // The row or the tab at the pointer when it was drawn
+    unsigned frame;     // How often it was drawn
+    bool     is_moving; // Something has not arrived, so there will be another frame soon
+    LONGLONG drawn_at;  // Of QueryPerformanceCounter
     int      blinks;    // How often the caret has changed since it moved. It ends after a while, to save power
 };
 
@@ -254,11 +272,18 @@ Box   tab_box(Control *tabs, size_t page); // Its header
 float slider_place(const Control *slider); // 0 to 1
 Box   slider_track(const Control *slider);
 
+// ---- style.c
+
+Style style_get(void);
+Style style_on(uint32_t background); // As far as Windows leaves the colors to the app
+float text_scale_get(void);
+// Surfaces get their hue from `tint`. `accent` becomes darker or lighter if it could not be seen on them
+Style    style_make(uint32_t accent, uint32_t tint, bool is_dark);
+uint32_t color_mix(uint32_t from, uint32_t to, float part);
+float    color_contrast(uint32_t a, uint32_t b); // Of WCAG, 1 to 21
+
 // ---- draw.c
 
-Style    style_get(void);
-Style    style_on(uint32_t background); // As far as Windows leaves the colors to the app
-float    text_scale_get(void);
 bool     window_draw(Window *window);                                   // False when the device is lost
 WideText slider_text(const Control *slider, wchar_t buffer[static 32]); // Its value
 
@@ -273,6 +298,7 @@ void     control_edited(Control *control, bool is_changed);       // After the t
 void     control_replace_text(Control *control, WideText text);   // What is selected, by the user
 void     window_set_focus(Window *window, Control *control, bool by_keyboard);
 Control *window_at(Window *window, float x, float y); // The innermost one. nullptr: none
+size_t   window_hot_part(Window *window);             // The row or the tab at the pointer, from 1. 0: none
 void     window_mouse_move(Window *window, float x, float y);
 bool     window_mouse_down(Window *window, float x, float y, int clicks, bool shift); // False: nothing is there
 void     window_mouse_up(Window *window, float x, float y);

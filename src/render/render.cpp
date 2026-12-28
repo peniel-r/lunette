@@ -570,16 +570,34 @@ static D2D1_ROUNDED_RECT rounded(Box box, float radius) {
     return { { box.x, box.y, box.x + box.width, box.y + box.height }, radius, radius };
 }
 
+// On whole pixels, or edges would be blurred
+static Box snapped(Renderer *r, Box box) {
+    float dpi_x = 96, dpi_y = 96;
+    r->context->GetDpi(&dpi_x, &dpi_y);
+    float px = dpi_x / 96;
+    return { roundf(box.x * px) / px, roundf(box.y * px) / px, roundf(box.width * px) / px,
+             roundf(box.height * px) / px };
+}
+
+static float whole_line(Renderer *r, float thickness) {
+    float dpi_x = 96, dpi_y = 96;
+    r->context->GetDpi(&dpi_x, &dpi_y);
+    return fmaxf(1, roundf(thickness * dpi_x / 96)) * 96 / dpi_x;
+}
+
 void surface_fill(Surface *surface, Box box, float radius, uint32_t color) {
     Renderer *r = surface->renderer;
+    box         = snapped(r, box);
     r->brush->SetColor(color_from(color));
     r->context->FillRoundedRectangle(rounded(box, radius), r->brush.ptr);
 }
 
 void surface_outline(Surface *surface, Box box, float radius, float thickness, uint32_t color) {
-    Renderer *r      = surface->renderer;
-    float     half   = thickness / 2; // Direct2D draws on both sides of the line
-    Box       middle = { box.x + half, box.y + half, box.width - thickness, box.height - thickness };
+    Renderer *r  = surface->renderer;
+    box          = snapped(r, box);
+    thickness    = whole_line(r, thickness);
+    float half   = thickness / 2; // Direct2D draws on both sides of the line
+    Box   middle = { box.x + half, box.y + half, box.width - thickness, box.height - thickness };
     r->brush->SetColor(color_from(color));
     r->context->DrawRoundedRectangle(rounded(middle, radius > half ? radius - half : 0), r->brush.ptr, thickness);
 }

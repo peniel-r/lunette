@@ -3,113 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
-constexpr float RADIUS = 4;
-
-// ---- What Windows wants
-
-static uint32_t system_color(int index) {
-    COLORREF color = GetSysColor(index);
-    return 0xFF000000 | (uint32_t)GetRValue(color) << 16 | (uint32_t)GetGValue(color) << 8 | GetBValue(color);
-}
-
-static bool is_contrast(void) {
-    HIGHCONTRASTW contrast = { .cbSize = sizeof(contrast) };
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-           (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-}
-
-static DWORD read_number(const wchar_t *key, const wchar_t *name, DWORD otherwise) {
-    DWORD value = 0, size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS
-               ? value
-               : otherwise;
-}
-
-static uint32_t accent_color(bool is_dark) {
-    // Eight colors as R, G, B, 0: three lighter shades, the accent color, three darker ones, and another color
-    enum { LIGHTER = 1, DARKER = 4 };
-    BYTE        shades[32];
-    DWORD       size  = sizeof(shades);
-    const BYTE *shade = shades + (is_dark ? LIGHTER : DARKER) * 4;
-    bool found = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                              L"AccentPalette", RRF_RT_REG_BINARY, nullptr, shades, &size) == ERROR_SUCCESS &&
-                 size == sizeof(shades);
-    return found     ? 0xFF000000 | (uint32_t)shade[0] << 16 | (uint32_t)shade[1] << 8 | shade[2]
-           : is_dark ? 0xFF4CC2FF
-                     : 0xFF005FB8;
-}
-
-static Style create_style(bool is_dark) {
-    if (is_contrast()) {
-        uint32_t text = system_color(COLOR_WINDOWTEXT), background = system_color(COLOR_WINDOW);
-        return (Style){ .background   = background,
-                        .text         = text,
-                        .dim          = text,
-                        .disabled     = system_color(COLOR_GRAYTEXT),
-                        .control      = background,
-                        .hovered      = background,
-                        .pressed      = background,
-                        .border       = text,
-                        .mark         = text,
-                        .accent       = system_color(COLOR_HIGHLIGHT),
-                        .on_accent    = system_color(COLOR_HIGHLIGHTTEXT),
-                        .selection    = system_color(COLOR_HIGHLIGHT),
-                        .on_selection = system_color(COLOR_HIGHLIGHTTEXT),
-                        .focus        = text,
-                        .is_contrast  = true };
-    }
-    if (is_dark) {
-        return (Style){ .background   = 0xFF202020,
-                        .text         = 0xFFFFFFFF,
-                        .dim          = 0xFFC8C8C8,
-                        .disabled     = 0xFF7A7A7A,
-                        .control      = 0xFF2D2D2D,
-                        .hovered      = 0xFF353535,
-                        .pressed      = 0xFF282828,
-                        .border       = 0xFF424242,
-                        .mark         = 0xFF9E9E9E,
-                        .accent       = accent_color(true),
-                        .on_accent    = 0xFF000000,
-                        .selection    = 0xFF3C3C3C,
-                        .on_selection = 0xFFFFFFFF,
-                        .focus        = 0xFFFFFFFF,
-                        .is_dark      = true };
-    }
-    return (Style){ .background   = 0xFFF3F3F3,
-                    .text         = 0xFF1B1B1B,
-                    .dim          = 0xFF5D5D5D,
-                    .disabled     = 0xFF9B9B9B,
-                    .control      = 0xFFFDFDFD,
-                    .hovered      = 0xFFF7F7F7,
-                    .pressed      = 0xFFEFEFEF,
-                    .border       = 0xFFD2D2D2,
-                    .mark         = 0xFF808080,
-                    .accent       = accent_color(false),
-                    .on_accent    = 0xFFFFFFFF,
-                    .selection    = 0xFFE6E6E6,
-                    .on_selection = 0xFF1B1B1B,
-                    .focus        = 0xFF1B1B1B };
-}
-
-Style style_get(void) {
-    return create_style(read_number(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                                    L"AppsUseLightTheme", 1) == 0);
-}
-
-Style style_on(uint32_t background) {
-    uint32_t brightness =
-        (299 * (background >> 16 & 255) + 587 * (background >> 8 & 255) + 114 * (background & 255)) / 1000;
-    Style style = create_style(brightness < 128);
-    if (!style.is_contrast) {
-        style.background = background;
-    }
-    return style;
-}
-
-float text_scale_get(void) {
-    DWORD percent = read_number(L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", 100);
-    return (float)(percent < 100 ? 100 : percent > 225 ? 225 : percent) / 100;
-}
+constexpr float RADIUS = 6, RADIUS_SMALL = 4; // Of buttons and fields, and of what is small or inside of another corner
 
 // ---- Pieces
 
@@ -177,25 +71,113 @@ static uint32_t rest_color(const Canvas *c) {
     return c->style->is_contrast ? c->style->mark : with_opacity(c->style->text, 0.15f);
 }
 
-static void draw_focus(const Canvas *c, State state, Box box, float radius) {
+// ---- Motion
+
+constexpr float SWITCH_WIDTH = 40, SWITCH_INSET = 4, KNOB = 12;
+
+static bool wants_motion(const Canvas *c) {
+    BOOL is_on = FALSE;
+    if (c->ui->motion != 0) {
+        return c->ui->motion > 0;
+    }
+    return !c->style->is_contrast && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &is_on, 0) && is_on;
+}
+
+static double seconds_since(LONGLONG *last) {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    double seconds = (double)(now.QuadPart - *last) / (double)frequency.QuadPart;
+    *last          = now.QuadPart;
+    return seconds;
+}
+
+// The others look the same under the pointer, and nothing has to be drawn again for them
+static bool shows_hover(const Control *control) {
+    return control->kind == CONTROL_BUTTON || control->kind == CONTROL_SWITCH || control->kind == CONTROL_CHECK ||
+           control->kind == CONTROL_CHOICE || control->kind == CONTROL_SLIDER || control->kind == CONTROL_MENU;
+}
+
+// Besides the ring
+static bool shows_active(const Control *control) {
+    return control->kind == CONTROL_INPUT || control->kind == CONTROL_EDITOR || control->kind == CONTROL_MENU;
+}
+
+// Goes one step towards the present state, or there at once if `seconds` is below 0. True if it has not arrived.
+// What happens to a control can be turned around at any time, so there is no list of animations that run
+static bool move_control(const Canvas *c, Control *control, float seconds) {
+    constexpr float WAY     = SWITCH_WIDTH - 2 * SWITCH_INSET - KNOB;
+    Motion         *m       = &control->motion;
+    State           state   = state_of(c, control);
+    bool            hot     = state.is_enabled && state.is_hot && shows_hover(control);
+    bool            pressed = hot && state.is_pressed, active = state.is_focused && shows_active(control);
+    bool            rings = state.is_focused && c->window->shows_focus;
+    float           on    = control->is_on ? 1 : 0;
+    size_t          part  = state.is_hot ? c->window->hot_part : 0;
+    bool            stays = seconds < 0 || !state.is_enabled || m->frame == 0 || m->frame + 1 != c->window->frame;
+    m->frame              = c->window->frame;
+    if (stays) {
+        *m = (Motion){ .hot      = hot ? 1 : 0,
+                       .pressed  = pressed ? 1 : 0,
+                       .active   = active ? 1 : 0,
+                       .ring     = rings ? 1 : 0,
+                       .on       = on,
+                       .knob     = { .value = on, .target = on, .rate = spring_rate(motion_seconds(WAY)) },
+                       .part     = part,
+                       .part_hot = part > 0 ? 1 : 0,
+                       .frame    = m->frame };
+        return false;
+    }
+    m->part_hot    = part == m->part ? m->part_hot : 0;
+    m->part        = part;
+    m->part_hot    = fade_step(m->part_hot, part > 0, seconds);
+    m->hot         = fade_step(m->hot, hot, seconds);
+    m->pressed     = fade_step(m->pressed, pressed, seconds);
+    m->active      = fade_step(m->active, active, seconds);
+    m->ring        = fade_step(m->ring, rings, seconds);
+    m->on          = fade_step(m->on, control->is_on, seconds);
+    m->knob.target = on;
+    spring_step(&m->knob, seconds);
+    if (fabsf(m->knob.value - on) < 0.5f / WAY && fabsf(m->knob.velocity) < 10 / WAY) {
+        m->knob.value    = on;
+        m->knob.velocity = 0;
+    }
+    return m->hot != (hot ? 1 : 0) || m->pressed != (pressed ? 1 : 0) || m->active != (active ? 1 : 0) ||
+           m->ring != (rings ? 1 : 0) || m->on != on || m->knob.value != on || (part > 0 && m->part_hot != 1);
+}
+
+static void draw_focus(const Canvas *c, const Control *control, Box box, float radius) {
     constexpr float DISTANCE = 3, WIDTH = 2;
-    if (state.is_focused && c->window->shows_focus) {
-        surface_outline(c->surface, shrink(box, -DISTANCE), radius + DISTANCE, WIDTH, c->style->focus);
+    if (control->motion.ring > 0) {
+        surface_outline(c->surface, shrink(box, -DISTANCE), radius + DISTANCE, WIDTH,
+                        with_opacity(c->style->focus, control->motion.ring));
+    }
+}
+
+// Over what has the accent color
+static void draw_light(const Canvas *c, const Control *control, Box box, float radius) {
+    float light = 0.15f * (control->motion.hot + control->motion.pressed);
+    if (light > 0 && !c->style->is_contrast) {
+        surface_fill(c->surface, box, radius, with_opacity(c->style->background, light));
+    }
+}
+
+// Behind a row or a tab, which has nothing until the pointer is there. Goes with any background
+static void draw_hover(const Canvas *c, Box box, float radius, float part) {
+    if (part > 0 && c->style->is_contrast) {
+        surface_outline(c->surface, box, radius, 1, c->style->accent);
+    } else if (part > 0) {
+        surface_fill(c->surface, box, radius, with_opacity(c->style->text, 0.08f * part));
     }
 }
 
 // Behind a button, and with `is_field` behind an input
-static void draw_plate(const Canvas *c, State state, Box box, bool is_field) {
-    const Style *style = c->style;
-    uint32_t     fill  = !state.is_enabled || is_field ? style->control
-                         : state.is_pressed            ? style->pressed
-                         : state.is_hot                ? style->hovered
-                                                       : style->control;
-    surface_fill(c->surface, box, RADIUS, fill);
-    surface_outline(c->surface, box, RADIUS, 1,
-                    !state.is_enabled                    ? style->border
-                    : style->is_contrast && state.is_hot ? style->accent
-                                                         : style->border);
+static void draw_plate(const Canvas *c, const Control *control, Box box, bool is_field) {
+    const Style  *style = c->style;
+    const Motion *m     = &control->motion;
+    uint32_t      fill  = color_mix(color_mix(style->control, style->hovered, m->hot), style->pressed, m->pressed);
+    surface_fill(c->surface, box, RADIUS, is_field ? style->field : fill);
+    surface_outline(c->surface, box, RADIUS, 1, style->is_contrast && m->hot > 0 ? style->accent : style->border);
 }
 
 static void draw_title(const Canvas *c, Control *control, State state) {
@@ -270,42 +252,42 @@ static void draw_button(const Canvas *c, Control *control, State state) {
     const Style *style = c->style;
     if (control->is_default && state.is_enabled) {
         surface_fill(c->surface, control->box, RADIUS, style->accent);
-        if (state.is_hot && !style->is_contrast) {
-            surface_fill(c->surface, control->box, RADIUS,
-                         with_opacity(style->background, state.is_pressed ? 0.3f : 0.15f));
-        }
+        draw_light(c, control, control->box, RADIUS);
     } else {
-        draw_plate(c, state, control->box, false);
+        draw_plate(c, control, control->box, false);
     }
     draw_face(c, control, state, control->is_default && state.is_enabled ? style->on_accent : text_color(c, state));
-    draw_focus(c, state, control->box, RADIUS);
+    draw_focus(c, control, control->box, RADIUS);
 }
 
 static void draw_mark(const Canvas *c, Control *control, State state) {
-    constexpr float   GAP = 10, KNOB = 12, SIZE = 20;
+    constexpr float   GAP = 10, SIZE = 20;
     constexpr wchar_t CHECK     = 0xE73E;
     const Style      *style     = c->style;
+    const Motion     *m         = &control->motion;
     bool              is_switch = control->kind == CONTROL_SWITCH;
-    float             width = is_switch ? 2 * SIZE : SIZE, radius = is_switch ? SIZE / 2 : RADIUS;
-    Box               at = { control->box.x, control->box.y + roundf((control->box.height - SIZE) / 2), width, SIZE };
-    uint32_t          color = !state.is_enabled ? style->disabled : control->is_on ? style->accent : style->mark;
-    if (control->is_on) {
-        surface_fill(c->surface, at, radius, color);
-    } else {
-        surface_fill(c->surface, at, radius, state.is_hot ? style->hovered : style->control);
-        surface_outline(c->surface, at, radius, 1, color);
+    float             width = is_switch ? SWITCH_WIDTH : SIZE, radius = is_switch ? SIZE / 2 : RADIUS_SMALL;
+    Box               at  = { control->box.x, control->box.y + roundf((control->box.height - SIZE) / 2), width, SIZE };
+    uint32_t          off = state.is_enabled ? style->mark : style->disabled;
+    uint32_t          on  = state.is_enabled ? style->accent : style->disabled;
+    uint32_t          on_that = (state.is_enabled ? style->on_accent : style->background) | 0xFF000000;
+    if (m->on < 1) {
+        surface_fill(c->surface, at, radius, color_mix(style->control, style->hovered, m->hot));
+        surface_outline(c->surface, at, radius, 1, off);
     }
-    uint32_t inside = control->is_on ? (state.is_enabled ? style->on_accent : style->background) : color;
+    if (m->on > 0) {
+        surface_fill(c->surface, at, radius, with_opacity(on, m->on));
+        draw_light(c, control, at, radius);
+    }
     if (is_switch) {
-        float inset = (SIZE - KNOB) / 2;
-        Box   knob  = { control->is_on ? at.x + width - inset - KNOB : at.x + inset, at.y + inset, KNOB, KNOB };
-        surface_fill(c->surface, knob, KNOB / 2, inside);
-    } else if (control->is_on) {
-        draw_icon(c, CHECK, at, inside);
+        float x = at.x + SWITCH_INSET + (width - 2 * SWITCH_INSET - KNOB) * m->knob.value;
+        surface_fill(c->surface, (Box){ x, at.y + SWITCH_INSET, KNOB, KNOB }, KNOB / 2, color_mix(off, on_that, m->on));
+    } else if (m->on > 0) {
+        draw_icon(c, CHECK, at, with_opacity(on_that, m->on));
     }
     Box text = { at.x + width + GAP, control->box.y, control->box.width - width - GAP, control->box.height };
     draw_layout(c, control_label(control, text.width), text, AT_START, text_color(c, state));
-    draw_focus(c, state, control->box, RADIUS);
+    draw_focus(c, control, control->box, RADIUS_SMALL);
 }
 
 static void draw_choice(const Canvas *c, Control *control, State state) {
@@ -313,11 +295,11 @@ static void draw_choice(const Canvas *c, Control *control, State state) {
     Box               body  = control_body(control);
     WideText          text = control->selected > 0 ? strings_at(&control->items, control->selected - 1) : control->hint;
     draw_title(c, control, state);
-    draw_plate(c, state, body, false);
+    draw_plate(c, control, body, false);
     draw_text(c, FONT_BODY, text, (Box){ body.x + 11, body.y, body.width - 40, body.height }, AT_START,
               control->selected > 0 || !state.is_enabled ? text_color(c, state) : c->style->dim);
     draw_icon(c, ARROW, (Box){ body.x + body.width - 30, body.y, 24, body.height }, text_color(c, state));
-    draw_focus(c, state, body, RADIUS);
+    draw_focus(c, control, body, RADIUS);
 }
 
 WideText slider_text(const Control *slider, wchar_t buffer[static 32]) {
@@ -349,8 +331,8 @@ static void draw_slider(const Canvas *c, Control *control, State state) {
         Box thumb = { track.x + done - SIZE / 2, body.y + (body.height - SIZE) / 2, SIZE, SIZE };
         surface_fill(c->surface, thumb, SIZE / 2, style->control);
         surface_outline(c->surface, thumb, SIZE / 2, 1, style->border);
-        surface_fill(c->surface, shrink(thumb, state.is_hot ? 4 : 5), SIZE / 2, color);
-        draw_focus(c, state, shrink(body, 4), RADIUS);
+        surface_fill(c->surface, shrink(thumb, 5 - control->motion.hot), SIZE / 2, color);
+        draw_focus(c, control, shrink(body, 4), RADIUS_SMALL);
     }
 }
 
@@ -405,11 +387,12 @@ static void draw_edit(const Canvas *c, Control *control, State state) {
     size_t           from, to, count = 0;
     Box              lines[LINES];
     draw_title(c, control, state);
-    draw_plate(c, state, body, true);
-    if (state.is_focused) {
-        surface_outline(c->surface, body, RADIUS, 2, style->accent);
-    } else if (!style->is_contrast && state.is_enabled) {
+    draw_plate(c, control, body, true);
+    if (state.is_enabled) { // Its edge has to be seen, since only that says where one can write
         surface_outline(c->surface, body, RADIUS, 1, style->mark);
+    }
+    if (control->motion.active > 0) {
+        surface_outline(c->surface, body, RADIUS, 2, with_opacity(style->accent, control->motion.active));
     }
     surface_clip(c->surface, (Box){ inside.x - 1, inside.y - 1, inside.width + 2, inside.height + 2 });
     if (control->edit.length == 0) {
@@ -452,11 +435,11 @@ static void draw_row(const Canvas *c, Control *control, State state, size_t row,
     const Style    *style       = c->style;
     bool            is_selected = control->selected == row + 1;
     uint32_t        color       = !state.is_enabled ? style->disabled : is_selected ? style->on_selection : style->text;
+    Box             plate       = { at.x + 4, at.y + 1, at.width - 8, at.height - 2 };
     if (is_selected) {
-        surface_fill(c->surface, (Box){ at.x + 4, at.y + 1, at.width - 8, at.height - 2 }, RADIUS, style->selection);
-        if (!style->is_contrast) {
-            surface_fill(c->surface, (Box){ at.x + 4, at.y + at.height / 4, 3, at.height / 2 }, 1.5f, style->accent);
-        }
+        surface_fill(c->surface, plate, RADIUS_SMALL, state.is_enabled ? style->selection : style->pressed);
+    } else if (control->motion.part == row + 1) {
+        draw_hover(c, plate, RADIUS_SMALL, control->motion.part_hot);
     }
     if (control->kind == CONTROL_LIST) {
         draw_text(c, FONT_BODY, strings_at(&control->items, row),
@@ -479,7 +462,7 @@ static void draw_list(const Canvas *c, Control *control, State state) {
     Box             body    = control_body(control), view;
     float           content, height = list_row_height(c->ui);
     draw_title(c, control, state);
-    surface_fill(c->surface, body, RADIUS, style->control);
+    surface_fill(c->surface, body, RADIUS, style->field);
     surface_outline(c->surface, body, RADIUS, 1, style->border);
     control_scroller(control, &view, &content);
     if (control->kind == CONTROL_TABLE) {
@@ -504,13 +487,16 @@ static void draw_list(const Canvas *c, Control *control, State state) {
     }
     surface_unclip(c->surface);
     draw_scroll_bar(c, control);
-    draw_focus(c, state, body, RADIUS);
+    draw_focus(c, control, body, RADIUS);
 }
 
 static void draw_tabs(const Canvas *c, Control *control, State state) {
     for (size_t i = 0; i < control->items.count; i++) {
         Box  box         = tab_box(control, i);
         bool is_selected = control->selected == i + 1;
+        if (!is_selected && control->motion.part == i + 1) {
+            draw_hover(c, shrink(box, 3), RADIUS_SMALL, control->motion.part_hot);
+        }
         draw_text(c, FONT_BODY, strings_at(&control->items, i), (Box){ box.x + 12, box.y, box.width, box.height },
                   AT_START,
                   is_selected        ? text_color(c, state)
@@ -519,21 +505,23 @@ static void draw_tabs(const Canvas *c, Control *control, State state) {
         if (is_selected) {
             surface_fill(c->surface, (Box){ box.x + 12, box.y + box.height - 3, box.width - 24, 3 }, 1.5f,
                          state.is_enabled ? c->style->accent : c->style->disabled);
-            draw_focus(c, state, shrink(box, 3), RADIUS);
+            draw_focus(c, control, shrink(box, 3), RADIUS_SMALL);
         }
     }
 }
 
 static void draw_menu(const Canvas *c, Control *control, State state) {
-    if (state.is_hot || state.is_focused) {
-        surface_fill(c->surface, shrink(control->box, 3), RADIUS,
-                     c->style->is_contrast ? c->style->selection : c->style->hovered);
+    const Motion *m = &control->motion;
+    if (c->style->is_contrast && (state.is_hot || state.is_focused)) {
+        surface_fill(c->surface, shrink(control->box, 3), RADIUS_SMALL, c->style->selection);
+    } else {
+        draw_hover(c, shrink(control->box, 3), RADIUS_SMALL, m->hot > m->active ? m->hot : m->active);
     }
     draw_layout(c, control_label(control, control->box.width), control->box, AT_CENTER,
                 !state.is_enabled                                             ? c->style->disabled
                 : c->style->is_contrast && (state.is_hot || state.is_focused) ? c->style->on_selection
                                                                               : c->style->text);
-    draw_focus(c, state, shrink(control->box, 5), RADIUS);
+    draw_focus(c, control, shrink(control->box, 5), RADIUS_SMALL);
 }
 
 static void draw_control(const Canvas *c, Control *control) {
@@ -544,7 +532,7 @@ static void draw_control(const Canvas *c, Control *control) {
         case CONTROL_SPACE:
             break;
         case CONTROL_CANVAS: // The GPU does what is in it
-            draw_focus(c, state, control->box, 0);
+            draw_focus(c, control, control->box, 0);
             break;
         case CONTROL_LABEL:
             surface_layout(c->surface, control_label(control, control->box.width), control->box.x, control->box.y,
@@ -618,10 +606,17 @@ static void draw_tree(const Canvas *c, Control *control) {
 }
 
 bool window_draw(Window *window) {
-    Canvas   canvas     = { window, window->surface, &window->style, window->ui };
-    uint32_t background = canvas.style->background;
-    bool     is_round   = window->radius > 0 && !window->has_frame;
+    constexpr float FIRST_FRAME = 1.0f / 60; // Of a motion. Until now nothing was drawn, however long that was
+    Canvas          canvas      = { window, window->surface, &window->style, window->ui };
+    uint32_t        background  = canvas.style->background;
+    bool            is_round    = window->radius > 0 && !window->has_frame;
+    float           seconds     = (float)seconds_since(&window->drawn_at);
+    seconds                     = !wants_motion(&canvas) ? -1 : window->is_moving ? seconds : FIRST_FRAME;
+    window->is_moving           = false;
+    window->hot_part            = window_hot_part(window);
+    window->frame++;
     for (Control *control = window->root; control != nullptr; control = control_after(window->root, control)) {
+        window->is_moving = move_control(&canvas, control, seconds) || window->is_moving;
         if (control->icon != nullptr) {
             prepare_icon(&canvas, control);
         }

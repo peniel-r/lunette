@@ -20,7 +20,9 @@ constexpr DWORD   STYLE_FIXED      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | W
 constexpr DWORD STYLE_BARE = WS_POPUP;
 constexpr UINT  DESKTOP_MS = 100; // Windows tells that the desktop is there before it is
 
-enum { TIMER_CARET = 1, TIMER_TURN, TIMER_DESKTOP };
+constexpr UINT FRAME_MS = 10; // Windows makes 16 of it
+
+enum { TIMER_CARET = 1, TIMER_TURN, TIMER_DESKTOP, TIMER_MOTION };
 
 static float scale_of(const Window *window) {
     return window->dpi / 96;
@@ -128,6 +130,9 @@ static void paint(Window *window) {
         renew_renderer(ui);
     }
     if (window->handle != nullptr) {
+        if (window->is_moving) {
+            SetTimer(window->handle, TIMER_MOTION, FRAME_MS, nullptr);
+        }
         accessible_update(window->accessible);
     }
 }
@@ -616,6 +621,9 @@ static bool handle(Window *window, UINT message, WPARAM wparam, LPARAM lparam, L
             } else if (wparam == TIMER_DESKTOP) {
                 KillTimer(handle, TIMER_DESKTOP);
                 follow_desktop(window);
+            } else if (wparam == TIMER_MOTION) {
+                KillTimer(handle, TIMER_MOTION); // Drawing sets it again as long as something moves
+                window_redraw(window, false);
             } else {
                 loop_turn(ui->app->loop);
             }
@@ -861,6 +869,7 @@ static void leave_window(Control *root) {
         }
         image_destroy(control->drawing); // It belongs to the renderer, which may be another one in the next window
         control->drawing = nullptr;
+        control->motion  = (Motion){};
     }
 }
 

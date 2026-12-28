@@ -997,13 +997,14 @@ function Meter:close() end
 ---@field work_width integer
 ---@field work_height integer
 
----`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`.
+---`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`. Without `has_animations`, everything should change at once: the user has turned them off.
 ---@class SystemInfo
 ---@field build integer
 ---@field language string
 ---@field is_dark boolean
 ---@field is_high_contrast boolean
 ---@field processors integer
+---@field has_animations boolean
 
 ---`cpu` is from 0 to 1, for all processors together, and `cores` for each one. `memory` is what is in use, in bytes. The others are bytes per second: of all drives that are built in, and of all network adapters.
 ---@class Reading

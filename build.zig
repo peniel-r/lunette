@@ -68,6 +68,7 @@ const lunette_sources: []const []const u8 = &.{
     "src/ui/layout.c",
     "src/ui/menu.c",
     "src/ui/parts.c",
+    "src/ui/style.c",
     "src/ui/window.c",
     "src/modules/audio.c",
     "src/modules/buffer.c",
@@ -146,6 +147,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/ui/canvas.h",
     "src/ui/clock.h",
     "src/ui/keys.h",
+    "src/ui/motion.h",
     "src/ui/edit.h",
     "src/ui/ui.h",
     "src/modules/channel.h",
@@ -157,6 +159,7 @@ const lunette_headers: []const []const u8 = &.{
     "src/modules/program.h",
     "src/run.h",
     "src/store.h",
+    "tests/pixels.h",
     "tests/script_test.h",
     "tests/test.h",
     "tests/window_test.h",
@@ -245,7 +248,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     const asan_step = b.step("test-asan", "Run the tests with AddressSanitizer");
     const asan = Asan.init(b, lua_source, toml_source, clay_source, sdl_library);
-    for ([_][]const u8{ "accessible", "arrange", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "icon", "isolation", "kernel", "net", "package", "process", "system", "task", "ui" }) |name| {
+    for ([_][]const u8{ "accessible", "arrange", "audio", "canvas", "device", "docs", "draw", "edit", "event", "fs", "gamepad", "gpu", "host", "icon", "isolation", "kernel", "look", "net", "package", "process", "system", "task", "ui" }) |name| {
         if (only != null and !std.mem.eql(u8, only.?, name)) continue;
         found = true;
         const source = b.path(b.fmt("tests/{s}_test.c", .{name}));
@@ -295,7 +298,7 @@ pub fn build(b: *std.Build) void {
     hello.addArgs(&.{ "Ada", "Zoë" });
     hello.expectStdOutEqual("Hello, Ada!\nHello, Zoë!\n");
     test_step.dependOn(&hello.step);
-    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "1 file is" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
+    for ([_][2][]const u8{ .{ "beats", "2 files are" }, .{ "board", "2 files are" }, .{ "comets", "1 file is" }, .{ "focus", "1 file is" }, .{ "hello", "2 files are" }, .{ "merchant", "1 file is" }, .{ "notes", "1 file is" }, .{ "pc", "1 file is" }, .{ "pixels", "2 files are" }, .{ "processes", "1 file is" }, .{ "settings", "1 file is" }, .{ "synth", "1 file is" }, .{ "water", "1 file is" }, .{ "weather", "1 file is" }, .{ "widgets", "6 files are" }, .{ "wmstack", "1 file is" } }) |example| {
         const check = b.addRunArtifact(lunette);
         check.addArg("check");
         check.addDirectoryArg(b.path(b.fmt("examples/{s}", .{example[0]})));

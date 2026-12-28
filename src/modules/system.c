@@ -91,11 +91,13 @@ static DWORD build_of_windows(void) {
 
 static CallStatus system_info(Call *call) {
     Arena        *arena                            = &call->app->call;
-    Value        *fields                           = arena_push(arena, 5 * sizeof(Value), alignof(Value));
+    Value        *fields                           = arena_push(arena, 6 * sizeof(Value), alignof(Value));
+    BOOL          has_animations                   = FALSE;
     HIGHCONTRASTW contrast                         = { .cbSize = sizeof(contrast) };
     wchar_t       language[LOCALE_NAME_MAX_LENGTH] = L"";
     GetUserDefaultLocaleName(language, LOCALE_NAME_MAX_LENGTH);
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &has_animations, 0);
     Text name = wide_to_text(arena, language, wcslen(language));
     if (fields == nullptr || name.data == nullptr) {
         return call_misuse(call, "no memory for this");
@@ -105,7 +107,8 @@ static CallStatus system_info(Call *call) {
     fields[2]    = value_boolean(is_dark());
     fields[3]    = value_boolean((contrast.dwFlags & HCF_HIGHCONTRASTON) != 0);
     fields[4]    = value_integer(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
-    call->result = value_list(VALUE_RECORD, fields, 5);
+    fields[5]    = value_boolean(has_animations != FALSE);
+    call->result = value_list(VALUE_RECORD, fields, 6);
     return CALL_OK;
 }
 
@@ -182,8 +185,10 @@ static const RecordType RECORDS[] = {
       "work_x: integer, work_y: integer, work_width: integer, work_height: integer",
       "A monitor, in pixels. The part that the taskbar leaves free begins with `work_`. `scale` is 1.5 for 150%." },
     { "SystemInfo",
-      "build: integer, language: string, is_dark: boolean, is_high_contrast: boolean, processors: integer",
-      "`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`." },
+      "build: integer, language: string, is_dark: boolean, is_high_contrast: boolean, processors: integer, "
+      "has_animations: boolean",
+      "`build` is the version of Windows: 22000 and later is Windows 11. `language` is such as `en-US`. Without "
+      "`has_animations`, everything should change at once: the user has turned them off." },
     { "Reading",
       "cpu: number, cores: number[], memory: integer, memory_total: integer, disk_read: number, disk_written: number, "
       "received: number, sent: number",
