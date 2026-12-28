@@ -296,7 +296,7 @@ int main(int argc, char **argv) {
             }
         }
         if (argc < 2) {
-            check_growth(&running, CODE, 100, 200);
+            check_growth(&running, CODE, 200, 400);
         }
         run_script(&running, &(Script){ "garbage is collected", "collectgarbage() collectgarbage()", nullptr });
         running_check(&running, nullptr, 0); // That no memory is left

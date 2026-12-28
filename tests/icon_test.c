@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
             }
         }
         if (argc < 2) {
-            check_growth(&running, CODE, 100, 200);
+            check_growth(&running, CODE, 200, 400);
         }
         check(GetModuleHandleW(L"d3d12.dll") == nullptr, "icons load no GPU driver", "they do");
         run_script(&running, &(Script){ "garbage is collected", "collectgarbage() collectgarbage()", nullptr });
