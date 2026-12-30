@@ -86,6 +86,9 @@ static void check_spring(void) {
     coarse.target = 0;
     spring_step(&coarse, 0.0001f);
     check(speed > 0 && fabsf(coarse.velocity - speed) < 0.5f * 100, "turning around keeps the speed", "it does not");
+    check(motion_seconds(0) == 0.140f && fabsf(motion_seconds(-250) - 0.24f) < 0.005f &&
+              fabsf(motion_seconds(600) - 0.30f) < 0.005f && motion_seconds(1e6f) == 0.400f,
+          "ways take as long as in AppDesign", "they do not");
 }
 
 // Colors that nothing else has

@@ -6,7 +6,7 @@ spring.__index = spring
 -- The longer the way, the more time it takes. `share` below 1 makes it faster: one of two directions gets 0.6, so
 -- that the way is a curve
 function spring.new(value, target, distance, share)
-    local seconds = math.max(0.12, math.min(0.4, 0.09 + 0.007 * math.sqrt(math.abs(distance or target - value))))
+    local seconds = math.max(0.14, math.min(0.4, 0.13 + 0.007 * math.sqrt(math.abs(distance or target - value))))
     if not system.info().has_animations then value = target end
     return setmetatable({ value = value, target = target, speed = 0, rate = 6.6384 / (seconds * (share or 1)) }, spring)
 end

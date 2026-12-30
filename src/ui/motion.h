@@ -27,7 +27,7 @@ static inline void spring_step(Spring *spring, float seconds) {
 
 // For a distance in device-independent pixels
 static inline float motion_seconds(float distance) {
-    return fmaxf(0.120f, fminf(0.400f, 0.090f + 0.007f * sqrtf(fabsf(distance))));
+    return fmaxf(0.140f, fminf(0.400f, 0.130f + 0.007f * sqrtf(fabsf(distance))));
 }
 
 // One step of a fade between 0 and 1
